@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   pull_request:
+
+# Read-only by default; the build job does not write to the repository.
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -12,7 +17,7 @@ jobs:
       DOTNET_NOLOGO: 1
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0 # all history
           # lib/battlescribe-spec is a public repository, so the default token can
@@ -20,7 +25,8 @@ jobs:
           # exposed to Dependabot-triggered runs, so the token step fails and takes
           # every Dependabot PR's CI down with it.
           submodules: true
-      - uses: actions/setup-dotnet@v6
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: '10.0.x'
       - run: dotnet --info
@@ -31,7 +37,7 @@ jobs:
       - run: dotnet test --no-build
       - run: dotnet pack
       - name: Publish NuGet artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: nugets-${{ runner.os }}
           path: artifacts/package/release

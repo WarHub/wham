@@ -19,6 +19,18 @@ on:
         description: 'GitHub comment ID for status updates (optional)'
         type: string
         default: ''
+    # The secrets this workflow reads. Callers pass them by name instead of
+    # `secrets: inherit`, so nothing else the caller can see reaches these jobs.
+    secrets:
+      WARHUB_BOT_APP_PRIVATE_KEY:
+        description: 'Private key of the WarHub bot GitHub App (organisation secret)'
+        required: true
+      NUGET_USER_NAME:
+        description: >-
+          nuget.org user for trusted publishing; only read when pushing to nuget.org.
+          It is a secret of the package-release environment: the caller still has to
+          pass it by name, and the push job then receives the environment's value.
+        required: false
   workflow_dispatch:
     inputs:
       ref:
@@ -40,40 +52,47 @@ on:
         default: false
         type: boolean
 
+# Read-only by default; each job below asks for exactly what it uses.
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 jobs:
   pack:
     runs-on: ubuntu-latest
+    permissions:
+      # The checkout and the tag push below authenticate with the GitHub App
+      # token, not with the default token, so the default token stays read-only.
+      contents: read
+      # Status updates on the command comment (on an issue or a pull request).
+      issues: write
+      pull-requests: write
     env:
       DOTNET_NOLOGO: 1
     steps:
       - name: Link run to comment
         if: inputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v5
+        uses: peter-evans/create-or-update-comment@v5.0.0
         with:
           comment-id: ${{ inputs.comment-id }}
           body: "[Publish run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@v3.4.0
         with:
           client-id: ${{ vars.WARHUB_BOT_APP_CLIENT_ID }}
           private-key: ${{ secrets.WARHUB_BOT_APP_PRIVATE_KEY }}
           owner: WarHub
           repositories: battlescribe-spec
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0 # all history
           ref: ${{ inputs.ref || '' }}
           token: ${{ steps.app-token.outputs.token }}
           submodules: true
-      - uses: actions/setup-dotnet@v6
+          # Keep the token in the git config only when the "Add and push version
+          # tag" step below is going to run; that step pushes with it.
+          persist-credentials: ${{ inputs.tag }}
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: '10.0.x'
       - run: dotnet --info
@@ -95,12 +114,12 @@ jobs:
           "tag=$v" >> $env:GITHUB_OUTPUT
       - name: Update comment with tag
         if: inputs.tag && inputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v5
+        uses: peter-evans/create-or-update-comment@v5.0.0
         with:
           comment-id: ${{ inputs.comment-id }}
           body: "Pushed tag `${{ steps.tagpush.outputs.tag }}`"
       - name: Upload nugets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: nugets
           path: artifacts/package/release
@@ -109,17 +128,25 @@ jobs:
     runs-on: ubuntu-latest
     needs: pack
     environment: package-release
+    permissions:
+      # Push to GitHub Packages with the default token.
+      packages: write
+      # OIDC token for nuget.org trusted publishing (NuGet/login).
+      id-token: write
+      # Reaction on the command comment (on an issue or a pull request).
+      issues: write
+      pull-requests: write
     env:
       DOTNET_NOLOGO: 1
       PUSH_TO: ${{ inputs.push-to }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: nugets
 
       - name: NuGet login (trusted publishing)
         if: env.PUSH_TO == 'all' || env.PUSH_TO == 'nuget'
-        uses: NuGet/login@v1
+        uses: NuGet/login@v1.2.0
         id: nuget-login
         with:
           user: ${{ secrets.NUGET_USER_NAME }}
@@ -136,7 +163,7 @@ jobs:
 
       - name: React to comment
         if: inputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v5
+        uses: peter-evans/create-or-update-comment@v5.0.0
         with:
           comment-id: ${{ inputs.comment-id }}
           reactions: hooray

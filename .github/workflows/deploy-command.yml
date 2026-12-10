@@ -7,11 +7,15 @@ on:
   repository_dispatch:
     types: [deploy-command]
 
+# No default permissions; the job below passes on what publish.yml's jobs use.
+permissions: {}
+
 jobs:
   publish:
     uses: ./.github/workflows/publish.yml
+    # The upper bound for the jobs in publish.yml, which narrow it further.
     permissions:
-      contents: write
+      contents: read
       packages: write
       id-token: write
       issues: write
@@ -21,4 +25,9 @@ jobs:
       push-to: ${{ github.event.client_payload.slash_command.args.named.env || 'github' }}
       tag: ${{ github.event.client_payload.slash_command.args.unnamed.arg1 == 'tag' }}
       comment-id: ${{ github.event.client_payload.github.payload.comment.id }}
-    secrets: inherit
+    # Only the secrets publish.yml declares, instead of `secrets: inherit`.
+    secrets:
+      WARHUB_BOT_APP_PRIVATE_KEY: ${{ secrets.WARHUB_BOT_APP_PRIVATE_KEY }}
+      # A secret of the package-release environment. Passing it by name is what
+      # lets the environment job in publish.yml receive the environment's value.
+      NUGET_USER_NAME: ${{ secrets.NUGET_USER_NAME }}
