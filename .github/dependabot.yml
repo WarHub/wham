@@ -1,13 +1,26 @@
+# Version updates wait 5 days after a release (cooldown) and arrive as one grouped
+# pull request per ecosystem. Security updates are not held back by the cooldown.
 version: 2
 updates:
+  # Also keeps .github/workflows/actions.lock in step with the workflows.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: daily
+    cooldown:
+      default-days: 5
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: nuget
     directory: "/"
     schedule:
       interval: daily
+    cooldown:
+      default-days: 5
+    groups:
+      nuget:
+        patterns: ["*"]
     ignore:
       # FluentAssertions 8.0.0 relicensed from Apache-2.0 to the commercial Xceed
       # Community Licence. Staying on the 7.x line is a deliberate choice; moving
@@ -21,3 +34,35 @@ updates:
       # See #330.
       - dependency-name: YamlDotNet
         versions: [">=18.0.0"]
+      # The Roslyn packages must not be newer than the compiler in the .NET SDK that
+      # global.json selects: the source generators are built against them, and a
+      # generator built against a newer Roslyn is not loaded (CS9057), which fails
+      # the build. The .NET 10 SDK (10.0.4xx) ships Roslyn 5.9; 5.12 needs the
+      # .NET 11 SDK. Raise this together with the SDK.
+      - dependency-name: Microsoft.CodeAnalysis.*
+        versions: [">=5.10.0"]
+  # The .NET SDK version in global.json.
+  - package-ecosystem: dotnet-sdk
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      dotnet-sdk:
+        patterns: ["*"]
+    ignore:
+      # Stay on the .NET 10 SDK. A new SDK major is a migration (target frameworks,
+      # the workflows' dotnet-version, the Roslyn packages), not an automated bump.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  # The lib/battlescribe-spec submodule pointer.
+  - package-ecosystem: gitsubmodule
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      submodules:
+        patterns: ["*"]
