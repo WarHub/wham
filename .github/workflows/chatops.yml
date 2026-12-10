@@ -2,12 +2,22 @@ name: ChatOps
 on:
   issue_comment:
     types: [created]
+
+# No default permissions; the job below asks for exactly what it uses.
+permissions: {}
+
 jobs:
   dispatch:
     runs-on: ubuntu-latest
+    permissions:
+      # The default token only adds the reactions on the command comment (on an
+      # issue or a pull request). The dispatch itself, and the check of the
+      # commenter's permission level, use the PAT passed as `token`.
+      issues: write
+      pull-requests: write
     steps:
       - name: /command dispatch
-        uses: peter-evans/slash-command-dispatch@v5
+        uses: peter-evans/slash-command-dispatch@v5.0.2
         with:
           token: ${{ secrets.SLASH_COMMAND_DISPATCH_TOKEN }}
           permission: maintain

@@ -126,7 +126,10 @@ Path: `src/WarHub.ArmouryModel.EditorServices/`
 - **AnalysisMode=All** for established library projects
 - **AnalysisMode=Default** for ported projects (Extensions, Concrete.Extensions, EditorServices)
 - **Central Package Management**: all package versions in `Directory.Packages.props`
-- **xUnit v3** for tests, **FluentAssertions** `[7.x, 8.0)` for assertions
+- **xUnit v3** for tests, **FluentAssertions** `[7.x, 8.0)` for assertions.
+  The v3 projects reference `xunit.v3.mtp-off`: `dotnet test` runs the whole
+  solution through VSTest, and the remaining xunit v2 projects cannot run on
+  Microsoft.Testing.Platform (see #331)
 - **Nerdbank.GitVersioning** for version numbers from git history
 
 ## Project groups
@@ -162,6 +165,12 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 **Modify CI:**
 - `.github/workflows/ci.yml` — main CI (build, test, pack)
 - `.github/workflows/publish.yml` — NuGet publishing
+- Actions are referenced by full release tag (`actions/checkout@v7.0.1`) and
+  pinned to commits in `.github/workflows/actions.lock`. After changing a
+  `uses:` line run `gh actions-lock` and commit the lockfile; never edit it by
+  hand. `gh actions-lock --verify` must pass.
+- Every workflow starts from a read-only (or empty) `permissions` block and
+  grants each job only what it uses.
 
 **Modify generators/analyzers (Concrete.Extensions.Generators):**
 1. Generator project is netstandard2.0 (Roslyn requirement) — no records, no
@@ -173,8 +182,14 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 ## Known gotchas
 
 - **Submodule required**: `git submodule update --init` before building
-- **Private submodule**: `lib/battlescribe-spec` is private — CI needs a `GH_PAT` secret
-  with `repo` scope, or the repo must be made public
+- **Submodule access**: `lib/battlescribe-spec` is a public repository, so `ci.yml`
+  clones it with the default token. `publish.yml` still clones it with the WarHub
+  bot App token
+- **Roslyn follows the SDK**: `Microsoft.CodeAnalysis.*` in `Directory.Packages.props`
+  must not be newer than the compiler in the .NET SDK that `global.json` selects
+  (10.0.4xx ships Roslyn 5.9). A generator built against a newer Roslyn is not
+  loaded (CS9057) and the build fails on the missing generated types.
+  `.github/dependabot.yml` ignores those versions
 - **Ported projects**: Extensions, Concrete.Extensions, EditorServices were ported from
   phalanx with relaxed analysis (`AnalysisMode=Default`, `GenerateDocumentationFile=false`)
 - **`dotnet pack` uses Release**: this enables TreatWarningsAsErrors — ported projects are
