@@ -1,5 +1,6 @@
-# Version updates wait 5 days after a release (cooldown) and arrive as one grouped
-# pull request per ecosystem. Security updates are not held back by the cooldown.
+# Version updates wait 5 days after a release (cooldown). Minor and patch updates arrive
+# as one grouped pull request per ecosystem; each new major version gets its own.
+# Security updates are not held back by the cooldown.
 version: 2
 updates:
   # Also keeps .github/workflows/actions.lock in step with the workflows.
@@ -12,6 +13,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: nuget
     directory: "/"
     schedule:
@@ -21,6 +23,7 @@ updates:
     groups:
       nuget:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # FluentAssertions 8.0.0 relicensed from Apache-2.0 to the commercial Xceed
       # Community Licence. Staying on the 7.x line is a deliberate choice; moving
@@ -51,6 +54,7 @@ updates:
     groups:
       dotnet-sdk:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # Stay on the .NET 10 SDK. A new SDK major is a migration (target frameworks,
       # the workflows' dotnet-version, the Roslyn packages), not an automated bump.
