@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>$(MainTargetFramework)</TargetFramework>
+    <TargetFrameworks>$(WhamTargetFrameworks)</TargetFrameworks>
     <Description>Implementations of wham ProjectModel for BattleScribe format files: .cat(z), .gst(z), .bsi, .bsr.</Description>
   </PropertyGroup>
 

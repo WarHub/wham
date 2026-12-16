@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>$(CommonTargetFramework)</TargetFramework>
+    <TargetFrameworks>$(WhamTargetFrameworks)</TargetFrameworks>
     <RootNamespace>WarHub.ArmouryModel.Concrete</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>

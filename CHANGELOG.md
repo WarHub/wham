@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **.NET 11**: the libraries and the `wham` tool are built for both `net10.0`
+  and `net11.0`, so every package carries an asset for each runtime; consumers
+  on .NET 10 keep working unchanged. The tests run on both runtimes. Building
+  the repository now needs the .NET 11 SDK (`global.json`: 11.0.101 or a later
+  11.0.x), and the Roslyn packages move to 5.12.0, the compiler of that SDK.
+  ([#357])
+
 ## [0.15.0] - 2026-12-16
 
 ### Added
@@ -142,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#327]: https://github.com/WarHub/wham/pull/327
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
+[#357]: https://github.com/WarHub/wham/pull/357
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
