@@ -71,4 +71,70 @@ public class RosterFormatterTests
     {
         RosterFormatter.BuiltinFormatters.Should().NotBeEmpty();
     }
+
+    // Names come from roster and catalogue files, which can be crafted. The HTML output is shown in
+    // the app, so markup in a name must come out escaped.
+    private const string Markup = "<img src=x onerror=alert(1)>";
+
+    [Fact]
+    public void Format_DefaultHtmlTemplate_EscapesNamesAtEveryLevel()
+    {
+        var cost = new CostCore { Name = "Cost" + Markup, TypeId = "pts", Value = 5 };
+        var selection = new SelectionCore
+        {
+            Name = "Selection" + Markup,
+            Costs = [cost],
+            Selections = [new SelectionCore { Name = "Child" + Markup }],
+        };
+        var force = new ForceCore
+        {
+            Name = "Force" + Markup,
+            CatalogueName = "Catalogue" + Markup,
+            Selections = [selection],
+        };
+        var roster = (Roster(Gamesystem("Gst" + Markup), "Roster" + Markup).Core with
+        {
+            Costs = [cost],
+            Forces = [force],
+        }).ToNode();
+        var format = RosterFormatter.BuiltinFormatters.Single(x => x.OutputFormat == OutputFormat.Html);
+
+        var result = RosterFormatter.Format(roster, format);
+
+        result.Should().NotContain("<img");
+        // roster, game system, roster cost, force, catalogue, selection, selection cost, child selection
+        CountOccurrences(result, "&lt;img").Should().Be(8);
+    }
+
+    [Theory]
+    [InlineData("<div>\n    {{> p}}\n</div>")]
+    [InlineData("<div>\r\n\t{{> p}}\r\n</div>")]
+    [InlineData("<ul>\n  {{#with roster}}\n  <li>\n    {{> p}}\n  </li>\n  {{/with}}\n</ul>")]
+    [InlineData("<div>\n    {{> p}}\n    <i>{{> p}}</i>\n</div>")]
+    [InlineData("<div>\n    {{>p}}\n</div>")]
+    [InlineData("<div>\n    {{ > p}}\n</div>")]
+    [InlineData("<div>\n    {{\n    > p}}\n</div>")]
+    [InlineData("    {{> p}}\n")]
+    public void Format_Handlebars_IndentedPartialCall_EscapesValues(string body)
+    {
+        var roster = CreateRoster().WithName(Markup);
+        var format = new RosterFormat
+        {
+            Template = body + "{{#*inline \"p\"}}[{{@root.roster.name}}]{{/inline}}",
+        };
+
+        var result = RosterFormatter.Format(roster, format);
+
+        result.Should().NotContain("<img").And.Contain("[&lt;img");
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+        return count;
+    }
 }
