@@ -85,6 +85,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `wham publish --url <uri>` and `--additional-urls <uri>` work again. In
+  0.14.0, the first release on System.CommandLine 2.0, every value failed with
+  `Cannot parse argument ... as expected type 'System.Uri'`, because that
+  version has no built-in conversion to `Uri`; the options now have their own
+  parser, which still rejects relative URIs. ([#352])
 - Zipped BattleScribe datafiles (`.catz`, `.gstz`, `.rosz`, `.bsi`) can be read
   again. `IsXmlZipped` asked whether a document *kind*'s extension was zipped,
   but a kind's extension list is built as `(plain, zipped)` and the check only
