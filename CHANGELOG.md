@@ -78,8 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the .NET 10 SDK. ([#352])
 - ci: pin GitHub Actions in a lockfile (`.github/workflows/actions.lock`), give
   every workflow least-privilege token permissions, pass the publish workflow
-  its secrets by name, and have Dependabot also update the .NET SDK and the
-  `lib/battlescribe-spec` submodule. ([#352])
+  its secret by name, and have Dependabot also update the .NET SDK and the
+  `lib/battlescribe-spec` submodule. The publish workflow no longer uses the
+  GitHub App token: it clones the public submodule with the default token, and
+  a separate `tag` job creates the version tag, which the App token (scoped to
+  `battlescribe-spec`) could not push to this repository. ([#352])
 - build: add an empty `Directory.Build.targets` so the MSBuild search stops at
   the repository root. ([#313])
 

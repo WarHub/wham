@@ -164,7 +164,9 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 
 **Modify CI:**
 - `.github/workflows/ci.yml` — main CI (build, test, pack)
-- `.github/workflows/publish.yml` — NuGet publishing
+- `.github/workflows/publish.yml` — NuGet publishing; its `tag` job creates the
+  version tag with the default token (`contents: write`), so `pack` stays
+  read-only
 - Actions are referenced by full release tag (`actions/checkout@v7.0.1`) and
   pinned to commits in `.github/workflows/actions.lock`. After changing a
   `uses:` line run `gh actions-lock` and commit the lockfile; never edit it by
@@ -183,8 +185,9 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 
 - **Submodule required**: `git submodule update --init` before building
 - **Submodule access**: `lib/battlescribe-spec` is a public repository, so `ci.yml`
-  clones it with the default token. `publish.yml` still clones it with the WarHub
-  bot App token
+  and `publish.yml` clone it with the default token. No workflow needs a GitHub
+  App token; do not reintroduce one for the checkout (Dependabot runs cannot read
+  secrets)
 - **Roslyn follows the SDK**: `Microsoft.CodeAnalysis.*` in `Directory.Packages.props`
   must not be newer than the compiler in the .NET SDK that `global.json` selects
   (10.0.4xx ships Roslyn 5.9). A generator built against a newer Roslyn is not
