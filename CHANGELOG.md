@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.15.0] - 2026-12-16
 
 ### Added
 
@@ -88,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The formatter's HTML output escapes every name again. Handlebars.Net 2.2.0 and
+  later write a partial called alone on an indented line without HTML escaping
+  (Handlebars-Net/Handlebars.Net#699), and the built-in template calls its cost,
+  force and selection partials that way. No released version was affected.
+  ([#354])
 - `wham publish --url <uri>` and `--additional-urls <uri>` work again. In
   0.14.0, the first release on System.CommandLine 2.0, every value failed with
   `Cannot parse argument ... as expected type 'System.Uri'`, because that
@@ -134,6 +139,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#326]: https://github.com/WarHub/wham/pull/326
 [#327]: https://github.com/WarHub/wham/pull/327
 [#352]: https://github.com/WarHub/wham/pull/352
+[#354]: https://github.com/WarHub/wham/pull/354
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
@@ -338,7 +344,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 [#39]: https://github.com/WarHub/wham/pull/39
 
-[Unreleased]: https://github.com/WarHub/wham/compare/v0.14.0...HEAD
+[0.15.0]: https://github.com/WarHub/wham/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/WarHub/wham/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/WarHub/wham/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/WarHub/wham/compare/v0.11.0...v0.12.0
