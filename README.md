@@ -37,7 +37,7 @@ code generator used to build `.Source` library. This code generator uses C# Sour
 
 To install `wham` command line tool:
 
-1. please install [`.NET SDK` v10 or later](https://dotnet.microsoft.com/download)
+1. please install [`.NET SDK` v11](https://dotnet.microsoft.com/download)
   for your platform.
 1. In your shell/command line run `dotnet tool install wham -g`
 1. You can check if the tool is available: `wham --version` should show what version exactly is running.
