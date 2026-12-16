@@ -121,6 +121,12 @@ Path: `src/WarHub.ArmouryModel.EditorServices/`
 ## Code conventions
 
 - **C# latest**, nullable enabled, implicit usings
+- **Target frameworks**: libraries, the `wham` tool and the tests multi-target
+  `net10.0;net11.0` (`WhamTargetFrameworks` in `Directory.Build.props`), so the
+  packages serve both supported runtimes and the tests run on both. Use
+  `<TargetFrameworks>$(WhamTargetFrameworks)</TargetFrameworks>` in new projects;
+  generators stay on `netstandard2.0`. Building needs the .NET 11 SDK, and
+  running the net10.0 tests needs the .NET 10 runtime as well
 - **4-space indent** for `.cs`, 2-space for `.xml`/`.json`/`.csproj`
 - **TreatWarningsAsErrors** in Release builds (affects `dotnet pack`)
 - **AnalysisMode=All** for established library projects
@@ -190,7 +196,7 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
   secrets)
 - **Roslyn follows the SDK**: `Microsoft.CodeAnalysis.*` in `Directory.Packages.props`
   must not be newer than the compiler in the .NET SDK that `global.json` selects
-  (10.0.4xx ships Roslyn 5.9). A generator built against a newer Roslyn is not
+  (11.0.1xx ships Roslyn 5.12). A generator built against a newer Roslyn is not
   loaded (CS9057) and the build fails on the missing generated types.
   `.github/dependabot.yml` ignores those versions
 - **Ported projects**: Extensions, Concrete.Extensions, EditorServices were ported from

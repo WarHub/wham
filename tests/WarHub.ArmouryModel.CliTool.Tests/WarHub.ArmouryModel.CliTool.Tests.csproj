@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <Nullable>disable</Nullable>
-    <TargetFramework>$(MainTargetFramework)</TargetFramework>
+    <TargetFrameworks>$(WhamTargetFrameworks)</TargetFrameworks>
   </PropertyGroup>
 
   <ItemGroup>

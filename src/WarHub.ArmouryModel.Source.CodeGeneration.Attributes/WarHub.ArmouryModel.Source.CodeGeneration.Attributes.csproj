@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>$(MainTargetFramework)</TargetFramework>
+    <TargetFrameworks>$(WhamTargetFrameworks)</TargetFrameworks>
     <IsPackable>false</IsPackable>
     <RootNamespace>WarHub.ArmouryModel.Source</RootNamespace>
   </PropertyGroup>

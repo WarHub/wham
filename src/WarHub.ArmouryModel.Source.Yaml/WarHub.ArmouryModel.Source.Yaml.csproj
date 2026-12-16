@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>$(CommonTargetFramework)</TargetFramework>
+    <TargetFrameworks>$(WhamTargetFrameworks)</TargetFrameworks>
     <Description>YAML reading for BattleScribe-schema wargame data (WarHub ArmouryModel).</Description>
   </PropertyGroup>
   <ItemGroup>

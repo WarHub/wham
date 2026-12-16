@@ -40,10 +40,10 @@ updates:
       # The Roslyn packages must not be newer than the compiler in the .NET SDK that
       # global.json selects: the source generators are built against them, and a
       # generator built against a newer Roslyn is not loaded (CS9057), which fails
-      # the build. The .NET 10 SDK (10.0.4xx) ships Roslyn 5.9; 5.12 needs the
-      # .NET 11 SDK. Raise this together with the SDK.
+      # the build. The .NET 11 SDK (11.0.1xx) ships Roslyn 5.12; later Roslyn
+      # versions need a later SDK feature band. Raise this together with the SDK.
       - dependency-name: Microsoft.CodeAnalysis.*
-        versions: [">=5.10.0"]
+        versions: [">=5.13.0"]
   # The .NET SDK version in global.json.
   - package-ecosystem: dotnet-sdk
     directory: "/"
@@ -56,7 +56,7 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # Stay on the .NET 10 SDK. A new SDK major is a migration (target frameworks,
+      # Stay on the .NET 11 SDK. A new SDK major is a migration (target frameworks,
       # the workflows' dotnet-version, the Roslyn packages), not an automated bump.
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
