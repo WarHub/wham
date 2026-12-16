@@ -8,7 +8,7 @@
     <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.2" />
     <PackageVersion Include="Handlebars.Net" Version="2.5.0" />
     <PackageVersion Include="NaturalSort.Extension" Version="4.4.1" />
-    <PackageVersion Include="System.CommandLine" Version="3.0.0" />
+    <PackageVersion Include="System.CommandLine" Version="3.0.1" />
     <!--
       YamlDotNet is held at 17.x. 18.1.0 breaks BattleScribeSpec.TestKit in the
       lib/battlescribe-spec submodule: its SpecLoader static initializer throws, so
@@ -28,7 +28,7 @@
       which ignores those updates.
     -->
     <PackageVersion Include="FluentAssertions" Version="7.2.2" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.11.1" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
     <PackageVersion Include="NSubstitute.Analyzers.CSharp" Version="1.0.17" PrivateAssets="all" />
     <PackageVersion Include="XmlDiffPatch.Core" Version="1.0.1" />

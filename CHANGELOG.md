@@ -69,12 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   held at 17.1.0 because 18.1.0 breaks the conformance suite's spec loader.
   ([#327])
 - deps: update Microsoft.CodeAnalysis.CSharp and Microsoft.CodeAnalysis.Analyzers
-  to 5.9.0, System.CommandLine to 3.0.0, Handlebars.Net to 2.5.0, Serilog to
-  4.4.2, Serilog.Sinks.Console to 6.1.2, Microsoft.NET.Test.Sdk to 18.11.1,
+  to 5.9.0, System.CommandLine to 3.0.1, Handlebars.Net to 2.5.0, Serilog to
+  4.4.2, Serilog.Sinks.Console to 6.1.2, Microsoft.NET.Test.Sdk to 18.13.0,
   NSubstitute to 6.2.0, xunit.v3 to 4.0.4 (as `xunit.v3.mtp-off`),
   xunit.runner.visualstudio to 4.0.2, coverlet.collector to 10.1.1 and
   Nerdbank.GitVersioning to 3.10.94. `global.json` now asks for the .NET SDK
-  10.0.403 or a later 10.0.x. The Roslyn packages stop at 5.9.0, the compiler
+  10.0.405 or a later 10.0.x. The Roslyn packages stop at 5.9.0, the compiler
   of the .NET 10 SDK. ([#352])
 - ci: pin GitHub Actions in a lockfile (`.github/workflows/actions.lock`), give
   every workflow least-privilege token permissions, pass the publish workflow
