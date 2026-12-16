@@ -129,7 +129,7 @@ namespace WarHub.ArmouryModel.CliTool
             {
                 Description = "Url of the index that gets included in indexes and bsr."
             };
-            urlOption.AddAbsoluteUriValidator();
+            urlOption.AddAbsoluteUriParser();
             var repoNameOption = new Option<string>("--repo-name")
             {
                 Description = "Repository name used in published indexes (includes bsr)." +
@@ -147,7 +147,7 @@ namespace WarHub.ArmouryModel.CliTool
             {
                 Description = "Additional urls of index/bsr included in published indexes (doesn't impact bsr index)."
             };
-            additionalUrlsOption.AddAbsoluteUriValidator();
+            additionalUrlsOption.AddAbsoluteUriParser();
             var verbosityOption = CreateVerbosityOption();
 
             var command = new Command("publish", "Publishes given workspace in selected formats, by default a .bsr file.")
