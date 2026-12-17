@@ -109,7 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shared an id; the copy now gets ids of its own. The conformance suite reads
   the specs from disk, so the two that compare an export with a snapshot
   (`roster-fractional-cost-export`, `protocol-kitchen-sink`) run against wham's
-  own snapshots. No published package changes.
+  own snapshots ([WarHub/battlescribe-spec#603]). No published package changes.
+  ([#364])
 
 ## [0.15.0] - 2026-12-16
 
@@ -252,6 +253,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#360]: https://github.com/WarHub/wham/pull/360
 [#361]: https://github.com/WarHub/wham/pull/361
 [#362]: https://github.com/WarHub/wham/pull/362
+[#364]: https://github.com/WarHub/wham/pull/364
+[WarHub/battlescribe-spec#603]: https://github.com/WarHub/battlescribe-spec/pull/603
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
