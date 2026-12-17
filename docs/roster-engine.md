@@ -222,7 +222,14 @@ The binder resolves this into `SourceEntryPath = [link, resolvedTarget]`:
 `Source.BattleScribe` serializer; nothing new is serialized by hand.
 
 - **ExportRosterXml(state)** writes the roster node as wham writes any data file.
-  Every node carries its id.
+  Every node carries its id. What a `.ros` file records but the engine derives is
+  written as BattleScribe writes it (`RosterExporter`): each selection's effective
+  costs (entry costs after modifiers × number) and the roster's totals of them, a
+  cost limit only for a cost type that has one (wham keeps `-1` for "no limit";
+  BattleScribe never writes one), and every force's `Uncategorised` category
+  (`(No Category)`) first, with an id derived from the force's so the same roster
+  always exports the same document. Still not written: resolved rules, profiles and
+  force publications, and zero costs for cost types an entry does not declare.
 - **LoadRoster(catalogCompilation, xml)** parses (`RosterLoader.Parse`), re-links
   (`RosterLoader.Link`) and returns a new `RosterState` over the given catalogue
   compilation. The overload taking a `RosterNode` re-links only.
