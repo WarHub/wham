@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the roster in hand untouched. `SpecRosterEngineAdapter` exposes them as
   `LoadRoster`, `ExportRosterXml` and `ReloadRoster`, the members the
   battlescribe-spec TestKit's `IRosterEngine` declares from 7cbfae6 on. No
-  published package changes.
+  published package changes. ([#361])
 
 ### Changed
 
@@ -170,6 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
+[#361]: https://github.com/WarHub/wham/pull/361
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
