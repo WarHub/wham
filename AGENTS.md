@@ -150,10 +150,18 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 
 ## Conformance testing
 
-- Specs in `lib/battlescribe-spec/specs/{category}/{id}.yaml`
+- Specs in `lib/battlescribe-spec/specs/roster/{category}/{id}.yaml`; the gamedata
+  specs under `specs/gamedata/` are discovered too and reported as skipped (they do
+  not parse as roster specs)
 - Engine name: **"wham"** (registered in `ConformanceTests.cs`)
 - Per-engine overrides: specs can have `engines.wham:` section for wham-specific expectations
-- Error format: `on='ownerType ownerEntryId', from='entryId/constraintId'`
+- Error format: `on: '<kind> ${{ steps.<step>.<output> }}', from: 'entryId/constraintId'`.
+  `on:` names the roster NODE the engine raised the error on (`ValidationErrorState.RaisedOnType`
+  plus `RaisedOnId`, a node id minted per run), never a catalogue entry; `roster` and `group`
+  are written bare. wham's constraint diagnostics carry an owner type and owner entry id but no
+  node id yet, so node-addressed error assertions fail until the evaluator reports the node
+- Step outputs `selections` and `categories` map an entry id to the LIST of node ids the step
+  created for it, in roster order (`${{ steps.x.selections.se-a }}` is the first)
 - `errors:` = exact set match; `errorsContain:` = subset match
 - Run single spec: `dotnet test tests/WarHub.ArmouryModel.RosterEngine.Tests/ --filter "DisplayName~my-spec-id"`
 

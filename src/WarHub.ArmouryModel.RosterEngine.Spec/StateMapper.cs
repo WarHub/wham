@@ -17,10 +17,22 @@ internal sealed class StateMapper
     private readonly IRosterSymbol _roster;
     private readonly WhamCompilation _compilation;
 
+    /// <summary>
+    /// The game system's hidden cost types. A cost reports its type's <c>hidden</c> flag on every
+    /// instance, roster total and selection alike; the symbol API does not expose it, so it is read
+    /// off the game system declaration once per mapping.
+    /// </summary>
+    private readonly HashSet<string> _hiddenCostTypeIds;
+
     public StateMapper(IRosterSymbol roster, WhamCompilation compilation)
     {
         _roster = roster;
         _compilation = compilation;
+        _hiddenCostTypeIds = new HashSet<string>(
+            compilation.GlobalNamespace.RootCatalogue.GetGamesystemDeclaration()?.CostTypes
+                .Where(ct => ct.Hidden && ct.Id is not null)
+                .Select(ct => ct.Id!) ?? [],
+            StringComparer.Ordinal);
     }
 
     public ProtocolRosterState MapRosterState()
@@ -67,7 +79,7 @@ internal sealed class StateMapper
         var selections = new List<SelectionState>(force.Selections.Length);
         foreach (var sel in SelectionOrdering.GetSortedSelections(force))
         {
-            selections.Add(MapSelection(sel));
+            selections.Add(MapSelection(sel, _hiddenCostTypeIds));
         }
 
         var profiles = MapProfiles(force.EffectiveSourceEntry.Resources);
@@ -105,17 +117,17 @@ internal sealed class StateMapper
         };
     }
 
-    private static SelectionState MapSelection(ISelectionSymbol sel)
+    private static SelectionState MapSelection(ISelectionSymbol sel, HashSet<string> hiddenCostTypeIds)
     {
         var children = new List<SelectionState>(sel.Selections.Length);
         foreach (var child in SelectionOrdering.GetSortedChildSelections(sel))
         {
-            children.Add(MapSelection(child));
+            children.Add(MapSelection(child, hiddenCostTypeIds));
         }
 
         var eff = sel.EffectiveSourceEntry;
 
-        var costs = MapSelectionCosts(eff, sel.SelectedCount);
+        var costs = MapSelectionCosts(eff, sel.SelectedCount, hiddenCostTypeIds);
         var categories = MapSelectionCategories(eff);
         var profiles = MapProfiles(eff.Resources);
         var rules = MapRules(eff.Resources);
@@ -227,6 +239,7 @@ internal sealed class StateMapper
         {
             var entryId = cat.ReferencedEntry?.Id ?? cat.Id;
             categories.Add(new CategoryState(
+                Id: null,
                 Name: cat.Name,
                 EntryId: entryId,
                 Primary: cat == eff.PrimaryCategory,
@@ -241,6 +254,7 @@ internal sealed class StateMapper
         var categories = new List<CategoryState>(force.Categories.Length + 1);
         // Prepend synthetic "Uncategorised" category (BattleScribe convention)
         categories.Add(new CategoryState(
+            Id: null,
             Name: "Uncategorised",
             EntryId: "(No Category)",
             Primary: false,
@@ -250,6 +264,7 @@ internal sealed class StateMapper
         {
             var entryId = cat.SourceEntry.Id;
             categories.Add(new CategoryState(
+                Id: cat.Id,
                 Name: cat.Name,
                 EntryId: entryId,
                 Primary: cat.IsPrimaryCategory,
@@ -308,15 +323,17 @@ internal sealed class StateMapper
     // ──────────────────────────────────────────────────────────────────
 
     private static List<CostState> MapSelectionCosts(
-        ISelectionEntryContainerSymbol eff, int selectedCount)
+        ISelectionEntryContainerSymbol eff, int selectedCount, HashSet<string> hiddenCostTypeIds)
     {
         var costs = new List<CostState>(eff.Costs.Length);
         foreach (var cost in eff.Costs)
         {
+            var typeId = cost.Type!.Id!;
             costs.Add(new CostState(
                 Name: cost.Name,
-                TypeId: cost.Type!.Id!,
-                Value: cost.Value * selectedCount));
+                TypeId: typeId,
+                Value: cost.Value * selectedCount,
+                Hidden: hiddenCostTypeIds.Contains(typeId)));
         }
         return costs;
     }
@@ -340,7 +357,8 @@ internal sealed class StateMapper
                 result.Add(new CostState(
                     Name: rosterCost.Name,
                     TypeId: typeId,
-                    Value: totals.GetValueOrDefault(typeId, 0)));
+                    Value: totals.GetValueOrDefault(typeId, 0),
+                    Hidden: _hiddenCostTypeIds.Contains(typeId)));
             }
         }
         return result;
@@ -401,8 +419,8 @@ internal sealed class StateMapper
                 if (constraintId is "") constraintId = null;
                 result.Add(new ValidationErrorState(
                     Message: diagnostic.GetMessage(CultureInfo.InvariantCulture),
-                    OwnerType: ownerType,
-                    OwnerEntryId: ownerEntryId,
+                    RaisedOnType: ownerType,
+                    RaisedOnEntryId: ownerEntryId,
                     EntryId: entryId,
                     ConstraintId: constraintId));
             }

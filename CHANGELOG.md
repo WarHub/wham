@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **battlescribe-spec moves to main (8ab479a)**, from 38527f2, and the spec
+  adapter follows its TestKit: a step's `selections` output and the engine's
+  `MutationResult.Selections` map an entry id to every selection node created
+  for it, in roster order, instead of one id (**breaking** for
+  `MutationResult.Selections`); `addForce`, `addChildForce` and `duplicateForce`
+  report the new force's category nodes (`categories`); force categories carry
+  their node id; every cost reports its cost type's `hidden` flag; validation
+  errors fill `RaisedOnType`/`RaisedOnEntryId` (the TestKit dropped
+  `OwnerType`/`OwnerEntryId`). The suite at that revision is larger and asks
+  more of an engine, and 69 of its roster specs fail on wham, none of them
+  marked as expected: node-addressed error assertions (`on:` now names the
+  raising node by id, which wham's constraint diagnostics do not carry),
+  roster load, export and reload, which wham's adapter does not implement, and
+  a few behaviours the specs newly pin down. ([#358])
+
 - **.NET 11**: the libraries and the `wham` tool are built for both `net10.0`
   and `net11.0`, so every package carries an asset for each runtime; consumers
   on .NET 10 keep working unchanged. The tests run on both runtimes. Building
@@ -152,6 +167,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
+[#358]: https://github.com/WarHub/wham/pull/358
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
