@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Roster load, export and reload.** `WhamRosterEngine` reads and writes
+  BattleScribe `.ros` rosters through the existing `Source.BattleScribe`
+  serializer: `LoadRoster` parses a document and re-links it against the game
+  system and catalogues it will be edited with, `ExportRosterXml` writes the
+  roster, and `ReloadRoster` does both, as a save and reopen would. A loaded
+  roster keeps every choice and every node id it was saved with, so ids captured
+  before a reload still address the same forces, selections and categories;
+  costs, categories and cost totals are derived again from the catalogue rather
+  than trusted. A document the engine will not load — not well-formed, not a
+  roster, without a `<forces>` element, or naming a game system, catalogue or
+  entry that is not loaded — is refused with a `RosterLoadException` and leaves
+  the roster in hand untouched. `SpecRosterEngineAdapter` exposes them as
+  `LoadRoster`, `ExportRosterXml` and `ReloadRoster`, the members the
+  battlescribe-spec TestKit's `IRosterEngine` declares from 7cbfae6 on. No
+  published package changes. ([#361])
+
 ### Changed
 
 - **battlescribe-spec moves to main (7cbfae6)**, from 38527f2, and the spec
@@ -33,6 +51,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The roster engine counts selections the way BattleScribe's count control
+  does. `SetSelectionCountById` threw `ArgumentException` for a count of zero
+  or less; zero now removes the selection, whatever its min (which then reports
+  the shortfall), and any other count on a child selection is clamped to the
+  range its entry's effective `min`/`max` constraints on `selections` in
+  `parent` scope allow, so a negative count lands on the min, or removes the
+  selection when there is none. A selection directly in a force keeps its count,
+  because an entry is counted there by adding selections of it. Selecting a
+  child entry that is already at its max (a max-1 child is a checkbox, already
+  ticked) leaves it as it is instead of raising it past the max. These are the
+  `boundary-count-*` and `boundary-select-child-past-max` specs of
+  battlescribe-spec 7cbfae6. ([#359])
+- `SetCustomizationById` sets a custom name on a category, as BattleScribe
+  does, instead of throwing `ArgumentException`; the roster model and symbols
+  already carried it. ([#360])
+- A force whose game system force entry links a category that only the force's
+  catalogue defines gets that category. The link was resolved in the game
+  system alone, so the force had no node for it and the root entries in it were
+  not auto-selected; it now falls back to the catalogue the force is created
+  with. ([#360])
+- Roster costs count the selections of child forces. Both the roster's `costs`
+  (`WithUpdatedCostTotals`) and the spec adapter's roster totals stopped at the
+  top-level forces. The adapter also tracks the cost types the loaded
+  catalogues use rather than those of the forces present, so a roster whose
+  forces were all removed still reports them, at zero. ([#360])
 - **Validation errors name the roster node they are raised on**, as
   BattleScribe places them: a root entry's constraint on the category node of
   its primary category (the entry's first selection when it has none), a child
@@ -193,6 +236,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
 [#358]: https://github.com/WarHub/wham/pull/358
+[#359]: https://github.com/WarHub/wham/pull/359
+[#360]: https://github.com/WarHub/wham/pull/360
+[#361]: https://github.com/WarHub/wham/pull/361
 [#362]: https://github.com/WarHub/wham/pull/362
 [@The4D6]: https://github.com/The4D6
 
