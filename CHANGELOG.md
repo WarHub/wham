@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   child entry that is already at its max (a max-1 child is a checkbox, already
   ticked) leaves it as it is instead of raising it past the max. These are the
   `boundary-count-*` and `boundary-select-child-past-max` specs of
-  battlescribe-spec 7cbfae6.
+  battlescribe-spec 7cbfae6. ([#359])
 
 ## [0.15.0] - 2026-12-16
 
@@ -167,6 +167,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
+[#359]: https://github.com/WarHub/wham/pull/359
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
