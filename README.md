@@ -96,7 +96,7 @@ gh workflow run publish.yml -f ref=vX.Y.Z -f push-to=nuget
 gh workflow run publish.yml -f ref=vX.Y.Z -f push-to=all
 ```
 
-**Via ChatOps** (requires `SLASH_COMMAND_DISPATCH_TOKEN` secret):
+**Via ChatOps** (maintainers only; needs no stored token):
 
 Comment on any issue or PR:
 ```

@@ -10,15 +10,17 @@ jobs:
   dispatch:
     runs-on: ubuntu-latest
     permissions:
-      # The default token only adds the reactions on the command comment (on an
-      # issue or a pull request). The dispatch itself, and the check of the
-      # commenter's permission level, use the PAT passed as `token`.
+      # The workflow's own token does everything: no stored personal token is involved.
+      # contents: write creates the repository_dispatch event that starts the command
+      # workflow; the other two add the reactions on the command comment (on an issue
+      # or a pull request).
+      contents: write
       issues: write
       pull-requests: write
     steps:
       - name: /command dispatch
         uses: peter-evans/slash-command-dispatch@v5.0.2
         with:
-          token: ${{ secrets.SLASH_COMMAND_DISPATCH_TOKEN }}
+          token: ${{ github.token }}
           permission: maintain
           commands: deploy, tag
