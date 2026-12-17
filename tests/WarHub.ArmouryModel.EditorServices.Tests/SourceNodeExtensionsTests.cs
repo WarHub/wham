@@ -76,6 +76,23 @@ public class SourceNodeExtensionsTests
     }
 
     [Fact]
+    public void WithUpdatedCostTotals_IncludesSelectionsOfChildForces()
+    {
+        var costType = CostType("pts");
+        var gst = Gamesystem("G");
+        var unit = SelectionEntry("Unit").WithId("unit-1").AddCosts(Cost(costType, 10));
+        var childForce = Force(ForceEntry("Aux"), gst)
+            .AddSelections(Selection(unit, "unit-1").AddCosts(Cost(costType, 10)));
+        var roster = Roster(gst, "Test")
+            .AddCosts(Cost(costType, 0))
+            .AddForces(Force(ForceEntry("Army"), gst).AddForces(childForce));
+
+        var updated = roster.WithUpdatedCostTotals();
+
+        updated.Costs[0].Value.Should().Be(10m);
+    }
+
+    [Fact]
     public void Replace_ReplacesSingleNode()
     {
         var costType = CostType("pts");
