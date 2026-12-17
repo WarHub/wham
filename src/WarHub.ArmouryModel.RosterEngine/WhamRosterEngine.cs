@@ -1216,6 +1216,23 @@ public sealed class WhamRosterEngine
                 {
                     // For collective entries, increment by parent's number (one per model).
                     var increment = IsEntryCollective(childAvail.Symbol) ? parentSel.Number : 1;
+
+                    // Selecting it again steps its count control up by one, which goes no
+                    // further than the control's max: a child already at its max keeps its
+                    // count (a max-1 child is a checkbox, and it is already ticked).
+                    var existingSymbol = FindSelectionSymbolDeep(forceSymbol, existingChild.Id!)
+                        ?? throw new InvalidOperationException(
+                            $"Selection symbol '{existingChild.Id}' not found in force '{forceId}'.");
+                    var perModel = existingChild.Number / Math.Max(increment, 1);
+                    if (GetCountRange(existingSymbol, perModel).Max is { } max && perModel >= max)
+                    {
+                        return new MutationResult(state)
+                        {
+                            SelectionId = existingChild.Id,
+                            Selections = MutationResult.CollectSelectionMap(existingChild)
+                        };
+                    }
+
                     var newNumber = existingChild.Number + increment;
                     var newSel = ScaleChildSelections(existingChild, existingChild.Number, newNumber)
                         .WithNumber(newNumber);
@@ -1342,9 +1359,16 @@ public sealed class WhamRosterEngine
     }
 
     /// <summary>
-    /// Sets the selection count by ID. For collective entries, the count is
-    /// per-model (multiplied by the parent's number). When any selection's
+    /// Sets the selection count by ID, the way BattleScribe's count control does. For collective
+    /// entries, the count is per-model (multiplied by the parent's number). When any selection's
     /// number changes, all children scale proportionally.
+    /// <list type="bullet">
+    ///   <item>A count of zero removes the selection, whatever its min.</item>
+    ///   <item>A selection directly in a force keeps its count: an entry is counted there by adding
+    ///   and removing selections of it.</item>
+    ///   <item>Any other count is clamped to the range of <see cref="GetCountRange"/>, so a negative
+    ///   count is as low as that range goes: the min, or removal when there is none.</item>
+    /// </list>
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Public API of WhamRosterEngine; kept as an instance method for API stability (consumed by SpecRosterEngineAdapter/EditorServices).")]
     public RosterState SetSelectionCountById(
@@ -1357,21 +1381,90 @@ public sealed class WhamRosterEngine
         var force = FindForceDeepRequired(roster, forceId);
         var selNode = FindSelectionDeepRequired(force, forceId, selectionId);
 
-        var oldNumber = selNode.Number;
-        var actualNumber = count;
+        if (count == 0)
+        {
+            return state.ReplaceRoster(roster.Remove(selNode).WithUpdatedCostTotals());
+        }
+
+        if (FindParentSelection(force, selectionId) is null)
+        {
+            return state;
+        }
 
         var ctx = FindSelectionContext(state.RosterSymbol, forceId, selectionId);
-        if (ctx.Selection is not null && IsEntryCollective(ctx.Selection.SourceEntry)
-            && ctx.ParentSelection is { } parentSel)
+        if (ctx is not { Selection: { } selection, ParentSelection: { } parentSel })
         {
-            actualNumber = count * parentSel.SelectedCount;
+            throw new InvalidOperationException(
+                $"Selection symbol '{selectionId}' not found in force '{forceId}'.");
         }
+
+        var unit = IsEntryCollective(selection.SourceEntry) ? Math.Max(parentSel.SelectedCount, 1) : 1;
+        var oldNumber = selNode.Number;
+        var (min, max) = GetCountRange(selection, oldNumber);
+        var target = Math.Max(count, min);
+        if (max is { } ceiling)
+        {
+            target = Math.Min(target, ceiling);
+        }
+
+        if (target <= 0)
+        {
+            return state.ReplaceRoster(roster.Remove(selNode).WithUpdatedCostTotals());
+        }
+
+        var actualNumber = oldNumber + (target - oldNumber / unit) * unit;
 
         // Scale children proportionally when the number changes.
         var newSelNode = ScaleChildSelections(selNode, oldNumber, actualNumber)
             .WithUpdatedNumberAndCosts(actualNumber);
         var newRoster = roster.Replace(selNode, _ => newSelNode).WithUpdatedCostTotals();
         return state.ReplaceRoster(newRoster);
+    }
+
+    /// <summary>
+    /// The range of counts BattleScribe's count control offers for a child selection, from the
+    /// effective (modifier-applied) <c>min</c> and <c>max</c> constraints its entry puts on
+    /// <c>selections</c> in <c>parent</c> scope. Of several, the loosest bounds it (the smallest
+    /// min, the largest max). The range always reaches <paramref name="current"/>, so a count that
+    /// is already outside the constraints is not moved by them. <see cref="SetSelectionCountById"/>
+    /// passes the selection's whole number there, as BattleScribe's engine does even for a
+    /// collective child counted per model; the edit panel's control passes the per-model count.
+    /// </summary>
+    /// <returns>
+    /// <c>Min</c> is zero without a min constraint; <c>Max</c> is null without a max, or when one is
+    /// unlimited (negative).
+    /// </returns>
+    private static (int Min, int? Max) GetCountRange(ISelectionSymbol selection, int current)
+    {
+        int? min = null;
+        int? max = null;
+        var unlimited = false;
+        foreach (var constraint in selection.EffectiveSourceEntry.Constraints)
+        {
+            var query = constraint.Query;
+            if (query.ValueKind != QueryValueKind.SelectionCount
+                || query.ScopeKind != QueryScopeKind.Parent
+                || query.Options.HasFlag(QueryOptions.ValuePercentage)
+                || query.ReferenceValue is not { } value)
+            {
+                continue;
+            }
+
+            var limit = (int)value;
+            if (query.Comparison == QueryComparisonType.GreaterThanOrEqual)
+            {
+                min = Math.Min(min ?? limit, limit);
+            }
+            else if (query.Comparison == QueryComparisonType.LessThanOrEqual)
+            {
+                unlimited |= limit < 0;
+                max = Math.Max(max ?? limit, limit);
+            }
+        }
+
+        var floor = min is { } lo ? Math.Min(Math.Max(lo, 0), current) : 0;
+        int? top = max is { } hi && !unlimited ? Math.Max(hi, current) : null;
+        return (floor, top);
     }
 
     /// <summary>
