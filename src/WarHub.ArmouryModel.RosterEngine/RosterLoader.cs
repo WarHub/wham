@@ -193,7 +193,7 @@ internal static class RosterLoader
 
         return force
             .WithId(EnsureId(force.Id))
-            .WithCategories(KeepLoadedIds(WhamRosterEngine.BuildForceCategories(forceEntry), force.Categories))
+            .WithCategories(KeepLoadedIds(WhamRosterEngine.BuildForceCategories(forceEntry, catalogue), force.Categories))
             .WithSelections(selections)
             .WithForces(force.Forces.Select(x => LinkForce(x, catalogues)).ToArray());
     }

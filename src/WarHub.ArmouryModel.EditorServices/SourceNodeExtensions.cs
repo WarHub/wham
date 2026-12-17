@@ -119,6 +119,7 @@ public static class SourceNodeExtensions
         public override void VisitForce(ForceNode node)
         {
             Visit(node.Selections);
+            Visit(node.Forces);
         }
 
         public override void VisitSelection(SelectionNode node)

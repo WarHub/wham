@@ -143,14 +143,15 @@ public sealed class WhamRosterEngine
     /// <summary>
     /// Adds a force to the roster using the given force entry definition.
     /// Categories declared on the force entry (via category links) are resolved
-    /// through the symbol's <see cref="ICategoryEntrySymbol.ReferencedEntry"/> and
-    /// added to the new <see cref="ForceNode"/>.
+    /// through the symbol's <see cref="ICategoryEntrySymbol.ReferencedEntry"/>, or
+    /// in <paramref name="catalogue"/> when the link's own catalogue cannot see the
+    /// category, and added to the new <see cref="ForceNode"/>.
     /// </summary>
     /// <param name="state">Current roster state.</param>
     /// <param name="forceEntry">The force entry symbol to instantiate.</param>
     /// <param name="catalogue">
-    /// The catalogue that owns <paramref name="forceEntry"/>. Reserved for future use
-    /// (e.g. catalogue-scoped cost type injection).
+    /// The catalogue the force is created with: the force records its ID, and the force
+    /// entry's category links can name categories it defines.
     /// </param>
     /// <returns>A new <see cref="RosterState"/> with the force appended.</returns>
     /// <exception cref="ArgumentException"><paramref name="forceEntry"/> has no backing declaration node.</exception>
@@ -171,7 +172,7 @@ public sealed class WhamRosterEngine
         var forceNode = NodeFactory.Force(forceEntryDecl, catalogueDecl);
 
         // Resolve category links declared on the force entry into CategoryNodes.
-        var categories = BuildForceCategories(forceEntry);
+        var categories = BuildForceCategories(forceEntry, catalogue);
         if (categories.Length > 0)
         {
             forceNode = forceNode.AddCategories(categories);
@@ -839,14 +840,20 @@ public sealed class WhamRosterEngine
     /// to the actual category entry definition. The <see cref="ICategoryEntrySymbol.IsPrimaryCategory"/>
     /// flag is preserved on the resulting node.
     /// </summary>
-    internal static CategoryNode[] BuildForceCategories(IForceEntrySymbol forceEntry)
+    /// <param name="forceEntry">The force entry whose category links are resolved.</param>
+    /// <param name="catalogue">The catalogue the force is created with.</param>
+    internal static CategoryNode[] BuildForceCategories(IForceEntrySymbol forceEntry, ICatalogueSymbol catalogue)
     {
         var list = new List<CategoryNode>();
         foreach (var catSym in forceEntry.Categories)
         {
             // Category links resolve through ReferencedEntry; direct entries resolve via GetEntryDeclaration.
+            // A link binds in the catalogue that declares it, so one on a game system's force entry
+            // cannot see a category defined in a catalogue. The force is created from a catalogue,
+            // which can, so a link that did not bind is looked up there.
             var targetEntry = catSym.ReferencedEntry ?? catSym;
-            var catEntryDecl = targetEntry.GetEntryDeclaration();
+            var catEntryDecl = targetEntry.GetEntryDeclaration()
+                ?? FindCategoryEntry(catalogue, catSym.GetLinkDeclaration()?.TargetId);
             if (catEntryDecl is null)
             {
                 continue;
@@ -857,6 +864,46 @@ public sealed class WhamRosterEngine
                     .WithPrimary(catSym.IsPrimaryCategory));
         }
         return [.. list];
+    }
+
+    /// <summary>
+    /// Finds a category entry by ID among the catalogues a force created from
+    /// <paramref name="catalogue"/> can see: the catalogue itself, the catalogues it imports and the
+    /// game system.
+    /// </summary>
+    private static CategoryEntryNode? FindCategoryEntry(ICatalogueSymbol catalogue, string? categoryEntryId)
+    {
+        if (categoryEntryId is null)
+        {
+            return null;
+        }
+
+        var visited = new HashSet<ICatalogueSymbol>();
+        var pending = new Queue<ICatalogueSymbol>([catalogue, catalogue.Gamesystem]);
+        while (pending.TryDequeue(out var current))
+        {
+            if (!visited.Add(current))
+            {
+                continue;
+            }
+
+            foreach (var entry in current.RootContainerEntries)
+            {
+                if (entry is ICategoryEntrySymbol { IsReference: false } category
+                    && category.Id == categoryEntryId
+                    && category.GetEntryDeclaration() is { } declaration)
+                {
+                    return declaration;
+                }
+            }
+
+            foreach (var import in current.CatalogueReferences)
+            {
+                pending.Enqueue(import.Catalogue);
+            }
+        }
+
+        return null;
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -1127,7 +1174,7 @@ public sealed class WhamRosterEngine
         var forceId = newForce.Id!;
 
         // Auto-select root entries with min constraints, filtered by force categories
-        var forceCategoryIds = GetForceCategoryIds(forceEntry);
+        var forceCategoryIds = GetForceCategoryIds(newForce);
         state = AutoSelectRootEntries(state, roster.Forces.Count - 1, catalogue, forceCategoryIds);
 
         // Build selections map from the force's final state
@@ -1162,7 +1209,7 @@ public sealed class WhamRosterEngine
         var catalogueDecl = catalogue.GetDeclaration() as CatalogueBaseNode;
         var childForce = NodeFactory.Force(forceEntryDecl, catalogueDecl);
 
-        var categories = BuildForceCategories(forceEntry);
+        var categories = BuildForceCategories(forceEntry, catalogue);
         if (categories.Length > 0)
         {
             childForce = childForce.AddCategories(categories);
@@ -1297,6 +1344,23 @@ public sealed class WhamRosterEngine
                 {
                     // For collective entries, increment by parent's number (one per model).
                     var increment = IsEntryCollective(childAvail.Symbol) ? parentSel.Number : 1;
+
+                    // Selecting it again steps its count control up by one, which goes no
+                    // further than the control's max: a child already at its max keeps its
+                    // count (a max-1 child is a checkbox, and it is already ticked).
+                    var existingSymbol = FindSelectionSymbolDeep(forceSymbol, existingChild.Id!)
+                        ?? throw new InvalidOperationException(
+                            $"Selection symbol '{existingChild.Id}' not found in force '{forceId}'.");
+                    var perModel = existingChild.Number / Math.Max(increment, 1);
+                    if (GetCountRange(existingSymbol, perModel).Max is { } max && perModel >= max)
+                    {
+                        return new MutationResult(state)
+                        {
+                            SelectionId = existingChild.Id,
+                            Selections = MutationResult.CollectSelectionMap(existingChild)
+                        };
+                    }
+
                     var newNumber = existingChild.Number + increment;
                     var newSel = ScaleChildSelections(existingChild, existingChild.Number, newNumber)
                         .WithNumber(newNumber);
@@ -1423,9 +1487,16 @@ public sealed class WhamRosterEngine
     }
 
     /// <summary>
-    /// Sets the selection count by ID. For collective entries, the count is
-    /// per-model (multiplied by the parent's number). When any selection's
+    /// Sets the selection count by ID, the way BattleScribe's count control does. For collective
+    /// entries, the count is per-model (multiplied by the parent's number). When any selection's
     /// number changes, all children scale proportionally.
+    /// <list type="bullet">
+    ///   <item>A count of zero removes the selection, whatever its min.</item>
+    ///   <item>A selection directly in a force keeps its count: an entry is counted there by adding
+    ///   and removing selections of it.</item>
+    ///   <item>Any other count is clamped to the range of <see cref="GetCountRange"/>, so a negative
+    ///   count is as low as that range goes: the min, or removal when there is none.</item>
+    /// </list>
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Public API of WhamRosterEngine; kept as an instance method for API stability (consumed by SpecRosterEngineAdapter/EditorServices).")]
     public RosterState SetSelectionCountById(
@@ -1438,15 +1509,38 @@ public sealed class WhamRosterEngine
         var force = FindForceDeepRequired(roster, forceId);
         var selNode = FindSelectionDeepRequired(force, forceId, selectionId);
 
-        var oldNumber = selNode.Number;
-        var actualNumber = count;
+        if (count == 0)
+        {
+            return state.ReplaceRoster(roster.Remove(selNode).WithUpdatedCostTotals());
+        }
+
+        if (FindParentSelection(force, selectionId) is null)
+        {
+            return state;
+        }
 
         var ctx = FindSelectionContext(state.RosterSymbol, forceId, selectionId);
-        if (ctx.Selection is not null && IsEntryCollective(ctx.Selection.SourceEntry)
-            && ctx.ParentSelection is { } parentSel)
+        if (ctx is not { Selection: { } selection, ParentSelection: { } parentSel })
         {
-            actualNumber = count * parentSel.SelectedCount;
+            throw new InvalidOperationException(
+                $"Selection symbol '{selectionId}' not found in force '{forceId}'.");
         }
+
+        var unit = IsEntryCollective(selection.SourceEntry) ? Math.Max(parentSel.SelectedCount, 1) : 1;
+        var oldNumber = selNode.Number;
+        var (min, max) = GetCountRange(selection, oldNumber);
+        var target = Math.Max(count, min);
+        if (max is { } ceiling)
+        {
+            target = Math.Min(target, ceiling);
+        }
+
+        if (target <= 0)
+        {
+            return state.ReplaceRoster(roster.Remove(selNode).WithUpdatedCostTotals());
+        }
+
+        var actualNumber = oldNumber + (target - oldNumber / unit) * unit;
 
         // Scale children proportionally when the number changes.
         var newSelNode = ScaleChildSelections(selNode, oldNumber, actualNumber)
@@ -1456,9 +1550,55 @@ public sealed class WhamRosterEngine
     }
 
     /// <summary>
+    /// The range of counts BattleScribe's count control offers for a child selection, from the
+    /// effective (modifier-applied) <c>min</c> and <c>max</c> constraints its entry puts on
+    /// <c>selections</c> in <c>parent</c> scope. Of several, the loosest bounds it (the smallest
+    /// min, the largest max). The range always reaches <paramref name="current"/>, so a count that
+    /// is already outside the constraints is not moved by them. <see cref="SetSelectionCountById"/>
+    /// passes the selection's whole number there, as BattleScribe's engine does even for a
+    /// collective child counted per model; the edit panel's control passes the per-model count.
+    /// </summary>
+    /// <returns>
+    /// <c>Min</c> is zero without a min constraint; <c>Max</c> is null without a max, or when one is
+    /// unlimited (negative).
+    /// </returns>
+    private static (int Min, int? Max) GetCountRange(ISelectionSymbol selection, int current)
+    {
+        int? min = null;
+        int? max = null;
+        var unlimited = false;
+        foreach (var constraint in selection.EffectiveSourceEntry.Constraints)
+        {
+            var query = constraint.Query;
+            if (query.ValueKind != QueryValueKind.SelectionCount
+                || query.ScopeKind != QueryScopeKind.Parent
+                || query.Options.HasFlag(QueryOptions.ValuePercentage)
+                || query.ReferenceValue is not { } value)
+            {
+                continue;
+            }
+
+            var limit = (int)value;
+            if (query.Comparison == QueryComparisonType.GreaterThanOrEqual)
+            {
+                min = Math.Min(min ?? limit, limit);
+            }
+            else if (query.Comparison == QueryComparisonType.LessThanOrEqual)
+            {
+                unlimited |= limit < 0;
+                max = Math.Max(max ?? limit, limit);
+            }
+        }
+
+        var floor = min is { } lo ? Math.Min(Math.Max(lo, 0), current) : 0;
+        int? top = max is { } hi && !unlimited ? Math.Max(hi, current) : null;
+        return (floor, top);
+    }
+
+    /// <summary>
     /// Sets customization (custom name/notes) on a force, selection, or category by ID.
-    /// Categories only support <paramref name="customNotes"/>; passing a non-null
-    /// <paramref name="customName"/> when <paramref name="categoryEntryId"/> is set throws.
+    /// A null <paramref name="customName"/> or <paramref name="customNotes"/> leaves that
+    /// value as it is.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Public API of WhamRosterEngine; kept as an instance method for API stability (consumed by SpecRosterEngineAdapter/EditorServices).")]
     public RosterState SetCustomizationById(
@@ -1475,16 +1615,13 @@ public sealed class WhamRosterEngine
         RosterNode newRoster;
         if (categoryEntryId is not null)
         {
-            if (customName is not null)
-                throw new ArgumentException(
-                    "Categories do not support custom names. Only customNotes can be set on a category.",
-                    nameof(customName));
             if (selectionId is not null)
             {
                 var selNode = FindSelectionDeepRequired(force, forceId, selectionId);
                 var catNode = selNode.Categories.FirstOrDefault(c => c.EntryId == categoryEntryId)
                     ?? throw new InvalidOperationException($"Category '{categoryEntryId}' not found.");
                 var newCat = catNode;
+                if (customName is not null) newCat = newCat.WithCustomName(customName);
                 if (customNotes is not null) newCat = newCat.WithCustomNotes(customNotes);
                 newRoster = roster.Replace(catNode, _ => newCat);
             }
@@ -1493,6 +1630,7 @@ public sealed class WhamRosterEngine
                 var catNode = force.Categories.FirstOrDefault(c => c.EntryId == categoryEntryId)
                     ?? throw new InvalidOperationException($"Category '{categoryEntryId}' not found.");
                 var newCat = catNode;
+                if (customName is not null) newCat = newCat.WithCustomName(customName);
                 if (customNotes is not null) newCat = newCat.WithCustomNotes(customNotes);
                 newRoster = roster.Replace(catNode, _ => newCat);
             }
@@ -1570,20 +1708,17 @@ public sealed class WhamRosterEngine
     }
 
     /// <summary>
-    /// Collects the set of category entry IDs declared on a force entry.
+    /// Collects the category entry IDs of a new force's categories, as resolved by
+    /// <see cref="BuildForceCategories"/>.
     /// Returns an empty set if the force has no categories (meaning no filtering needed for
     /// uncategorized entries, but categorized entries should NOT auto-select).
     /// </summary>
-    private static HashSet<string> GetForceCategoryIds(IForceEntrySymbol forceEntry)
+    private static HashSet<string> GetForceCategoryIds(ForceNode force)
     {
-        if (forceEntry.Categories.IsEmpty)
-            return new HashSet<string>(StringComparer.Ordinal);
-
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var cat in forceEntry.Categories)
+        foreach (var cat in force.Categories)
         {
-            var target = cat.ReferencedEntry ?? cat;
-            if (target.Id is { } id)
+            if (cat.EntryId is { } id)
                 ids.Add(id);
         }
         return ids;
