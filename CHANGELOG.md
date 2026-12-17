@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The roster engine counts selections the way BattleScribe's count control
+  does. `SetSelectionCountById` threw `ArgumentException` for a count of zero
+  or less; zero now removes the selection, whatever its min (which then reports
+  the shortfall), and any other count on a child selection is clamped to the
+  range its entry's effective `min`/`max` constraints on `selections` in
+  `parent` scope allow, so a negative count lands on the min, or removes the
+  selection when there is none. A selection directly in a force keeps its count,
+  because an entry is counted there by adding selections of it. Selecting a
+  child entry that is already at its max (a max-1 child is a checkbox, already
+  ticked) leaves it as it is instead of raising it past the max. These are the
+  `boundary-count-*` and `boundary-select-child-past-max` specs of
+  battlescribe-spec 7cbfae6. ([#359])
 - `SetCustomizationById` sets a custom name on a category, as BattleScribe
   does, instead of throwing `ArgumentException`; the roster model and symbols
   already carried it. ([#360])
@@ -168,6 +180,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
+[#359]: https://github.com/WarHub/wham/pull/359
 [#360]: https://github.com/WarHub/wham/pull/360
 [@The4D6]: https://github.com/The4D6
 
