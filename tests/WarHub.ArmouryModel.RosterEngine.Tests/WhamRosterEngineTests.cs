@@ -165,7 +165,22 @@ public class WhamRosterEngineTests
     }
 
     [Fact]
-    public void SetSelectionCount_UpdatesNumber()
+    public void SetSelectionCount_UpdatesChildNumber()
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        var squad = engine.SelectEntry(forceId, "se-squad");
+        var weapon = engine.SelectChildEntry(forceId, squad.SelectionId!, "se-weapon");
+        engine.SetSelectionCount(forceId, weapon.SelectionId!, 4);
+        var state = engine.GetRosterState();
+        Assert.Equal(4, ChildNumber(state, "Weapon"));
+        Assert.Equal(30, state.Costs.First(c => c.TypeId == "pts").Value);
+    }
+
+    [Fact]
+    public void SetSelectionCount_RootSelection_KeepsCount()
     {
         using var engine = CreateEngine();
         var (gs, cats) = CreateBasicSetup();
@@ -174,10 +189,211 @@ public class WhamRosterEngineTests
         var selOutputs = engine.SelectEntry(forceOutputs.ForceId!, "se-a");
         engine.SetSelectionCount(forceOutputs.ForceId!, selOutputs.SelectionId!, 3);
         var state = engine.GetRosterState();
-        Assert.Equal(3, state.Forces[0].Selections[0].Number);
+        Assert.Equal(1, state.Forces[0].Selections[0].Number);
         var ptsCost = state.Costs.First(c => c.TypeId == "pts");
-        Assert.Equal(150, ptsCost.Value);
+        Assert.Equal(50, ptsCost.Value);
     }
+
+    [Theory]
+    [InlineData(5, 3)] // above the max: clamped to it
+    [InlineData(1000, 3)]
+    [InlineData(2, 2)]
+    public void SetSelectionCount_ClampsToMax(int count, int expected)
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        var squad = engine.SelectEntry(forceId, "se-squad");
+        var plasma = engine.SelectChildEntry(forceId, squad.SelectionId!, "se-plasma");
+        engine.SetSelectionCount(forceId, plasma.SelectionId!, count);
+        var state = engine.GetRosterState();
+        Assert.Equal(expected, ChildNumber(state, "Plasma"));
+        Assert.Empty(state.ValidationErrors);
+    }
+
+    [Fact]
+    public void SetSelectionCount_ClampsToModifiedMax()
+    {
+        // A modifier raises the max from 3 to 4: the count control follows the effective value.
+        var (gs, cats) = CreateCountSetup(plasmaMaxModifier: "4");
+        using var engine = CreateEngine();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        var squad = engine.SelectEntry(forceId, "se-squad");
+        var plasma = engine.SelectChildEntry(forceId, squad.SelectionId!, "se-plasma");
+        engine.SetSelectionCount(forceId, plasma.SelectionId!, 5);
+        Assert.Equal(4, ChildNumber(engine.GetRosterState(), "Plasma"));
+    }
+
+    [Theory]
+    [InlineData(1)] // below the min: held at it
+    [InlineData(-3)] // negative: as low as the count goes, which is the min
+    public void SetSelectionCount_HeldAtMin(int count)
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        engine.SelectEntry(forceId, "se-mob");
+        engine.SetSelectionCount(forceId, MobBoyId(engine, forceId), count);
+        var state = engine.GetRosterState();
+        Assert.Equal(2, ChildNumber(state, "Boy"));
+        Assert.Empty(state.ValidationErrors);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-3)] // negative with no min: removal
+    public void SetSelectionCount_ZeroOrBelow_RemovesChild(int count)
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        var squad = engine.SelectEntry(forceId, "se-squad");
+        var weapon = engine.SelectChildEntry(forceId, squad.SelectionId!, "se-weapon");
+        engine.SetSelectionCount(forceId, weapon.SelectionId!, count);
+        var state = engine.GetRosterState();
+        Assert.Empty(state.Forces[0].Selections.Single(s => s.Name == "Squad").Children);
+        Assert.Equal(10, state.Costs.First(c => c.TypeId == "pts").Value);
+    }
+
+    [Fact]
+    public void SetSelectionCount_Zero_RemovesChildBelowMin()
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        engine.SelectEntry(forceId, "se-mob");
+        engine.SetSelectionCount(forceId, MobBoyId(engine, forceId), 0);
+        var state = engine.GetRosterState();
+        Assert.Empty(state.Forces[0].Selections.Single(s => s.Name == "Mob").Children);
+        Assert.Contains(state.ValidationErrors, e => e.EntryId == "se-boy" && e.ConstraintId == "con-boy-min");
+    }
+
+    [Fact]
+    public void SelectChildEntry_AgainAtMax_KeepsCount()
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        var squad = engine.SelectEntry(forceId, "se-squad");
+        var first = engine.SelectChildEntry(forceId, squad.SelectionId!, "se-banner");
+        var again = engine.SelectChildEntry(forceId, squad.SelectionId!, "se-banner");
+        var state = engine.GetRosterState();
+        Assert.Equal(first.SelectionId, again.SelectionId);
+        Assert.Equal(1, ChildNumber(state, "Banner"));
+        Assert.Equal(13, state.Costs.First(c => c.TypeId == "pts").Value);
+        Assert.Empty(state.ValidationErrors);
+    }
+
+    [Fact]
+    public void SelectChildEntry_AgainBelowMax_StepsUp()
+    {
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateCountSetup();
+        engine.Setup(gs, cats);
+        var forceId = engine.AddForce("fe-1", "cat-1").ForceId!;
+        var squad = engine.SelectEntry(forceId, "se-squad");
+        engine.SelectChildEntry(forceId, squad.SelectionId!, "se-plasma");
+        engine.SelectChildEntry(forceId, squad.SelectionId!, "se-plasma");
+        Assert.Equal(2, ChildNumber(engine.GetRosterState(), "Plasma"));
+    }
+
+    /// <summary>
+    /// Squad (10 pts) with Weapon (5 pts, no constraints), Plasma (max 3) and Banner (max 1, 3 pts)
+    /// children, and Mob whose Boy child has min 2 / max 5.
+    /// </summary>
+    private static (ProtocolGameSystem gs, ProtocolCatalogue[] cats) CreateCountSetup(
+        string? plasmaMaxModifier = null)
+    {
+        var gs = new ProtocolGameSystem
+        {
+            Id = "test-gs",
+            Name = "Test GS",
+            CostTypes = [new ProtocolCostType { Id = "pts", Name = "pts" }],
+            ForceEntries = [new ProtocolForceEntry { Id = "fe-1", Name = "Detachment" }],
+        };
+        var cat = new ProtocolCatalogue
+        {
+            Id = "cat-1",
+            Name = "Cat",
+            GameSystemId = "test-gs",
+            SelectionEntries =
+            [
+                new ProtocolSelectionEntry
+                {
+                    Id = "se-squad",
+                    Name = "Squad",
+                    Type = "unit",
+                    Costs = [new ProtocolCostValue { Name = "pts", TypeId = "pts", Value = 10 }],
+                    SelectionEntries =
+                    [
+                        new ProtocolSelectionEntry
+                        {
+                            Id = "se-weapon",
+                            Name = "Weapon",
+                            Type = "upgrade",
+                            Costs = [new ProtocolCostValue { Name = "pts", TypeId = "pts", Value = 5 }],
+                        },
+                        new ProtocolSelectionEntry
+                        {
+                            Id = "se-plasma",
+                            Name = "Plasma",
+                            Type = "upgrade",
+                            Collective = true,
+                            Constraints = [Constraint("con-plasma-max", "max", 3)],
+                            Modifiers = plasmaMaxModifier is null
+                                ? null
+                                : [new ProtocolModifier { Type = "set", Field = "con-plasma-max", Value = plasmaMaxModifier }],
+                        },
+                        new ProtocolSelectionEntry
+                        {
+                            Id = "se-banner",
+                            Name = "Banner",
+                            Type = "upgrade",
+                            Costs = [new ProtocolCostValue { Name = "pts", TypeId = "pts", Value = 3 }],
+                            Constraints = [Constraint("con-banner-max", "max", 1)],
+                        },
+                    ],
+                },
+                new ProtocolSelectionEntry
+                {
+                    Id = "se-mob",
+                    Name = "Mob",
+                    Type = "unit",
+                    SelectionEntries =
+                    [
+                        new ProtocolSelectionEntry
+                        {
+                            Id = "se-boy",
+                            Name = "Boy",
+                            Type = "model",
+                            Constraints =
+                            [
+                                Constraint("con-boy-min", "min", 2),
+                                Constraint("con-boy-max", "max", 5),
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+        return (gs, [cat]);
+
+        static ProtocolConstraint Constraint(string id, string type, int value)
+            => new() { Id = id, Type = type, Value = value, Field = "selections", Scope = "parent" };
+    }
+
+    private static string MobBoyId(SpecRosterEngineAdapter engine, string forceId)
+        => engine.GetRosterState().Forces.Single(f => f.Id == forceId)
+            .Selections.Single(s => s.Name == "Mob").Children.Single().Id!;
+
+    private static int ChildNumber(BattleScribeSpec.Roster.RosterState state, string name)
+        => state.Forces[0].Selections.SelectMany(s => s.Children).Single(c => c.Name == name).Number;
 
     [Fact]
     public void RemoveForce_RemovesForce()

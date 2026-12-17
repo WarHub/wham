@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   11.0.x), and the Roslyn packages move to 5.12.0, the compiler of that SDK.
   ([#357])
 
+### Fixed
+
+- The roster engine counts selections the way BattleScribe's count control
+  does. `SetSelectionCountById` threw `ArgumentException` for a count of zero
+  or less; zero now removes the selection, whatever its min (which then reports
+  the shortfall), and any other count on a child selection is clamped to the
+  range its entry's effective `min`/`max` constraints on `selections` in
+  `parent` scope allow, so a negative count lands on the min, or removes the
+  selection when there is none. A selection directly in a force keeps its count,
+  because an entry is counted there by adding selections of it. Selecting a
+  child entry that is already at its max (a max-1 child is a checkbox, already
+  ticked) leaves it as it is instead of raising it past the max. These are the
+  `boundary-count-*` and `boundary-select-child-past-max` specs of
+  battlescribe-spec 7cbfae6.
+
 ## [0.15.0] - 2026-12-16
 
 ### Added
