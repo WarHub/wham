@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Roster load, export and reload.** `WhamRosterEngine` reads and writes
+  BattleScribe `.ros` rosters through the existing `Source.BattleScribe`
+  serializer: `LoadRoster` parses a document and re-links it against the game
+  system and catalogues it will be edited with, `ExportRosterXml` writes the
+  roster, and `ReloadRoster` does both, as a save and reopen would. A loaded
+  roster keeps every choice and every node id it was saved with, so ids captured
+  before a reload still address the same forces, selections and categories;
+  costs, categories and cost totals are derived again from the catalogue rather
+  than trusted. A document the engine will not load — not well-formed, not a
+  roster, without a `<forces>` element, or naming a game system, catalogue or
+  entry that is not loaded — is refused with a `RosterLoadException` and leaves
+  the roster in hand untouched. `SpecRosterEngineAdapter` exposes them as
+  `LoadRoster`, `ExportRosterXml` and `ReloadRoster`, the members the
+  battlescribe-spec TestKit's `IRosterEngine` declares from 7cbfae6 on. No
+  published package changes. ([#361])
+
 ### Changed
 
 - **battlescribe-spec moves to main (7cbfae6)**, from 38527f2, and the spec
@@ -217,10 +235,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
-[#359]: https://github.com/WarHub/wham/pull/359
 [#358]: https://github.com/WarHub/wham/pull/358
-[#362]: https://github.com/WarHub/wham/pull/362
+[#359]: https://github.com/WarHub/wham/pull/359
 [#360]: https://github.com/WarHub/wham/pull/360
+[#361]: https://github.com/WarHub/wham/pull/361
+[#362]: https://github.com/WarHub/wham/pull/362
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28

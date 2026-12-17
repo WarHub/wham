@@ -84,6 +84,7 @@ StateMapper (RosterEngine.Spec) — thin Symbol→Protocol mapper (~140 LOC)
 |-----------|------|
 | WhamRosterEngine | `src/WarHub.ArmouryModel.RosterEngine/WhamRosterEngine.cs` |
 | EntryResolver | `src/WarHub.ArmouryModel.RosterEngine/EntryResolver.cs` |
+| Roster load / export / reload | `src/WarHub.ArmouryModel.RosterEngine/RosterLoader.cs` (see `docs/roster-engine.md`) |
 | ConstraintEvaluator | `src/WarHub.ArmouryModel.Concrete.Extensions/Symbols/ConstraintEvaluator.cs` |
 | StateMapper | `src/WarHub.ArmouryModel.RosterEngine.Spec/StateMapper.cs` |
 | Effective symbols | `src/WarHub.ArmouryModel.Concrete.Extensions/Symbols/Effective/` |
