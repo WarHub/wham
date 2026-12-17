@@ -98,6 +98,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   top-level forces. The adapter also tracks the cost types the loaded
   catalogues use rather than those of the forces present, so a roster whose
   forces were all removed still reports them, at zero. ([#360])
+- **An exported roster records what BattleScribe records.** `ExportRosterXml`
+  wrote each selection's stored costs, which are its entry's costs before
+  modifiers, so a cost a modifier changed was saved at its base value, and the
+  roster's totals with it; it now writes each selection's effective costs and
+  their totals. It no longer writes a `-1` cost limit for a cost type without a
+  limit, which BattleScribe never writes, and it lists BattleScribe's
+  `Uncategorised` category first in every force. Duplicating a force or a
+  selection copied its category nodes with their ids, so two nodes of the roster
+  shared an id; the copy now gets ids of its own. The conformance suite reads
+  the specs from disk, so the two that compare an export with a snapshot
+  (`roster-fractional-cost-export`, `protocol-kitchen-sink`) run against wham's
+  own snapshots. No published package changes.
 
 ## [0.15.0] - 2026-12-16
 

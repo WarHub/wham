@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using BattleScribeSpec.Protocol;
 using FluentAssertions;
 using WarHub.ArmouryModel.Concrete;
@@ -336,6 +337,135 @@ public class RosterPersistenceTests
         var act = () => Engine.ReloadRoster(state);
 
         act.Should().Throw<RosterLoadException>().Which.Message.Should().Contain("on field 'forces'");
+    }
+
+    // ──────────────────────────────────────────────────────────────────
+    //  What the export writes that the engine derives
+    // ──────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// <see cref="CreateSetup"/> plus a Champion (20 pts) whose points rise by 5 while the force
+    /// holds a Squad.
+    /// </summary>
+    private static WhamCompilation CreateCompilationWithModifiedCost()
+    {
+        var (gs, cats) = CreateSetup();
+        cats[0].SelectionEntries =
+        [
+            .. cats[0].SelectionEntries!,
+            new ProtocolSelectionEntry
+            {
+                Id = "se-champion",
+                Name = "Champion",
+                Type = "unit",
+                Costs = [new ProtocolCostValue { Name = "pts", TypeId = "pts", Value = 20 }],
+                Modifiers =
+                [
+                    new ProtocolModifier
+                    {
+                        Type = "increment",
+                        Field = "pts",
+                        Value = "5",
+                        Conditions =
+                        [
+                            new ProtocolCondition { Type = "atLeast", Value = 1, Field = "selections", Scope = "force", ChildId = "se-squad" },
+                        ],
+                    },
+                ],
+            },
+        ];
+        return ProtocolConverter.CreateCompilation(gs, cats);
+    }
+
+    private static XElement ExportedRoot(RosterState state)
+        => XDocument.Parse(Engine.ExportRosterXml(state)).Root!;
+
+    private static IEnumerable<XElement> Children(XElement element, string listName, string itemName)
+        => element.Elements().Where(x => x.Name.LocalName == listName).Elements().Where(x => x.Name.LocalName == itemName);
+
+    private static (string? TypeId, string? Value)[] CostsOf(XElement element)
+        => [.. Children(element, "costs", "cost").Select(x => ((string?)x.Attribute("typeId"), (string?)x.Attribute("value")))];
+
+    [Fact]
+    public void ExportRosterXml_WritesEffectiveCosts_AndTheirTotals()
+    {
+        var compilation = CreateCompilationWithModifiedCost();
+        var state = Engine.CreateRoster(compilation);
+        var catalogue = compilation.GlobalNamespace.Catalogues.First(x => x.Id == "cat-1");
+        var forceEntry = compilation.GlobalNamespace.RootCatalogue.RootContainerEntries
+            .OfType<IForceEntrySymbol>().Single();
+        var force = Engine.AddForceById(state, forceEntry, catalogue);
+        var champion = Engine.SelectEntryById(force.State, force.ForceId!, "se-champion");
+        // The Squad comes after the Champion, so the Champion's stored cost is still its entry's 20.
+        state = Engine.SelectEntryById(champion.State, force.ForceId!, "se-squad").State;
+
+        var root = ExportedRoot(state);
+
+        var selections = Children(Children(root, "forces", "force").Single(), "selections", "selection").ToList();
+        var exportedChampion = selections.Single(x => (string?)x.Attribute("id") == champion.SelectionId);
+        CostsOf(exportedChampion).Should().Equal(("pts", "25"));
+        CostsOf(root).Should().Equal(("pts", "35"), ("pl", "0"));
+    }
+
+    [Fact]
+    public void ExportRosterXml_WritesCostLimitsOnlyWhereOneIsSet()
+    {
+        // BuildRoster sets a 500 pts limit and leaves PL without one (-1 in the roster node).
+        var (state, _, _, _, _) = BuildRoster(CreateCompilation());
+        state.RosterRequired.CostLimits.Select(x => (x.TypeId, x.Value)).Should().Equal(("pts", 500m), ("pl", -1m));
+
+        var limits = Children(ExportedRoot(state), "costLimits", "costLimit")
+            .Select(x => ((string?)x.Attribute("typeId"), (string?)x.Attribute("value")));
+
+        limits.Should().Equal(("pts", "500"));
+    }
+
+    [Fact]
+    public void ExportRosterXml_ListsUncategorisedFirstInEveryForce()
+    {
+        var (state, forceId, _, _, _) = BuildRoster(CreateCompilation());
+
+        var force = Children(ExportedRoot(state), "forces", "force").Single();
+        var categories = Children(force, "categories", "category").ToList();
+
+        categories.Select(x => (string?)x.Attribute("entryId")).Should().Equal("(No Category)", "cat-hq", "cat-troops");
+        var uncategorised = categories[0];
+        ((string?)uncategorised.Attribute("name")).Should().Be("Uncategorised");
+        ((string?)uncategorised.Attribute("primary")).Should().Be("false");
+        ((string?)uncategorised.Attribute("id")).Should().Be($"{forceId}-uncategorised");
+        // The roster node itself holds only the categories of the force entry.
+        state.RosterRequired.Forces.Single().Categories.Select(x => x.EntryId).Should().Equal("cat-hq", "cat-troops");
+    }
+
+    [Fact]
+    public void DuplicateForceById_GivesTheCopyCategoryIdsOfItsOwn()
+    {
+        var (state, forceId, squadId, _, _) = BuildRoster(CreateCompilation());
+
+        var duplicated = Engine.DuplicateForceById(state, forceId);
+
+        var roster = duplicated.State.RosterRequired;
+        var original = roster.Forces.Single(x => x.Id == forceId);
+        var copy = roster.Forces.Single(x => x.Id == duplicated.ForceId);
+        copy.Categories.Select(x => x.EntryId).Should().Equal(original.Categories.Select(x => x.EntryId));
+        copy.Categories.Select(x => x.Id).Should().NotIntersectWith(original.Categories.Select(x => x.Id));
+        var originalSquad = original.Selections.Single(x => x.Id == squadId);
+        var copiedSquad = copy.Selections.Single(x => x.EntryId == originalSquad.EntryId);
+        copiedSquad.Categories.Select(x => x.Id).Should().NotIntersectWith(originalSquad.Categories.Select(x => x.Id));
+    }
+
+    [Fact]
+    public void DuplicateSelectionById_GivesTheCopyCategoryIdsOfItsOwn()
+    {
+        var (state, forceId, squadId, _, _) = BuildRoster(CreateCompilation());
+
+        var duplicated = Engine.DuplicateSelectionById(state, forceId, squadId);
+
+        var selections = duplicated.State.RosterRequired.Forces.Single().Selections;
+        var original = selections.Single(x => x.Id == squadId);
+        var copy = selections.Single(x => x.Id == duplicated.SelectionId);
+        copy.Categories.Select(x => x.EntryId).Should().Equal(original.Categories.Select(x => x.EntryId));
+        copy.Categories.Select(x => x.Id).Should().NotIntersectWith(original.Categories.Select(x => x.Id));
     }
 
     // ──────────────────────────────────────────────────────────────────

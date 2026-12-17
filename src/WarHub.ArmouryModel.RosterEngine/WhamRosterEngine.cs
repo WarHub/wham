@@ -110,13 +110,18 @@ public sealed class WhamRosterEngine
     /// Serializes the state's roster to its BattleScribe <c>.ros</c> XML, as wham writes data files
     /// (<see cref="Source.BattleScribe.BattleScribeXmlSerializer"/>). Every node is written with its
     /// id, so <see cref="LoadRoster(WhamCompilation, string)"/> restores the same ids.
+    /// <para>
+    /// What a roster file records but the engine derives is written as BattleScribe writes it:
+    /// effective selection costs and their roster totals, cost limits only where one is set, and
+    /// each force's "Uncategorised" category (see <see cref="RosterExporter"/>).
+    /// </para>
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Public API of WhamRosterEngine; instance method like the rest of the engine API.")]
     public string ExportRosterXml(RosterState state)
     {
         ArgumentNullException.ThrowIfNull(state);
         using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
-        state.RosterRequired.Serialize(writer);
+        RosterExporter.Prepare(state).Serialize(writer);
         return writer.ToString();
     }
 
@@ -1048,19 +1053,21 @@ public sealed class WhamRosterEngine
     // ──────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Creates a deep copy of a selection subtree with all IDs regenerated.
+    /// Creates a deep copy of a selection subtree with all IDs regenerated
+    /// (selection IDs and the IDs of their category nodes).
     /// </summary>
     private static SelectionNode RegenerateIds(SelectionNode node)
     {
         var newChildren = NodeList.Create(node.Selections.Select(RegenerateIds));
         return node
             .WithId(NodeFactory.NewId())
+            .WithCategories(WithNewIds(node.Categories))
             .WithSelections(node.Selections.WithNodes(newChildren));
     }
 
     /// <summary>
     /// Creates a deep copy of a force subtree with all IDs regenerated
-    /// (force IDs, selection IDs, and child force IDs).
+    /// (force IDs, category IDs, selection IDs, and child force IDs).
     /// </summary>
     private static ForceNode RegenerateIds(ForceNode node)
     {
@@ -1068,9 +1075,17 @@ public sealed class WhamRosterEngine
         var newChildForces = NodeList.Create(node.Forces.Select(RegenerateIds));
         return node
             .WithId(NodeFactory.NewId())
+            .WithCategories(WithNewIds(node.Categories))
             .WithSelections(node.Selections.WithNodes(newSelections))
             .WithForces(node.Forces.WithNodes(newChildForces));
     }
+
+    /// <summary>
+    /// Copies category nodes with new IDs. Every node of a roster has its own ID, so a duplicate
+    /// must not reuse its original's category IDs.
+    /// </summary>
+    private static CategoryNode[] WithNewIds(IEnumerable<CategoryNode> categories)
+        => [.. categories.Select(x => x.WithId(NodeFactory.NewId()))];
 
     // ──────────────────────────────────────────────────────────────────────
     //  Symbol-based tree traversal (for ID-based operations)
