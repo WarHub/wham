@@ -37,11 +37,11 @@ internal sealed class StateMapper
 
     public ProtocolRosterState MapRosterState()
     {
-        // Collect referenced cost types from all force catalogues' available entries
+        // Collect the cost types the loaded catalogues' entries use. A roster tracks only those,
+        // and keeps tracking them when it has no forces (or no selections) left to carry them.
         var referencedCostTypeIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var forceSymbol in _roster.Forces)
+        foreach (var catalogue in _compilation.GlobalNamespace.Catalogues)
         {
-            var catalogue = forceSymbol.CatalogueReference.Catalogue;
             var entries = EntryResolver.GetAvailableEntries(catalogue);
             foreach (var entry in entries)
             {
@@ -344,10 +344,7 @@ internal sealed class StateMapper
         HashSet<string> referencedCostTypeIds)
     {
         var totals = new Dictionary<string, decimal>(StringComparer.Ordinal);
-        foreach (var force in mappedForces)
-        {
-            AggregateCostsFromSelections(force.Selections, totals);
-        }
+        AggregateCostsFromForces(mappedForces, totals);
 
         var result = new List<CostState>();
         foreach (var rosterCost in _roster.Costs)
@@ -379,6 +376,20 @@ internal sealed class StateMapper
             }
         }
         return result;
+    }
+
+    private static void AggregateCostsFromForces(
+        IReadOnlyList<ForceState> forces,
+        Dictionary<string, decimal> totals)
+    {
+        foreach (var force in forces)
+        {
+            AggregateCostsFromSelections(force.Selections, totals);
+            if (force.ChildForces is { Count: > 0 })
+            {
+                AggregateCostsFromForces(force.ChildForces, totals);
+            }
+        }
     }
 
     private static void AggregateCostsFromSelections(

@@ -67,6 +67,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "is over the pts limit by"). The spec adapter also reports a force
   category's custom name. Turns 39 battlescribe-spec roster specs green.
   ([#362])
+- `SetCustomizationById` sets a custom name on a category, as BattleScribe
+  does, instead of throwing `ArgumentException`; the roster model and symbols
+  already carried it. ([#360])
+- A force whose game system force entry links a category that only the force's
+  catalogue defines gets that category. The link was resolved in the game
+  system alone, so the force had no node for it and the root entries in it were
+  not auto-selected; it now falls back to the catalogue the force is created
+  with. ([#360])
+- Roster costs count the selections of child forces. Both the roster's `costs`
+  (`WithUpdatedCostTotals`) and the spec adapter's roster totals stopped at the
+  top-level forces. The adapter also tracks the cost types the loaded
+  catalogues use rather than those of the forces present, so a roster whose
+  forces were all removed still reports them, at zero. ([#360])
 
 ## [0.15.0] - 2026-12-16
 
@@ -207,6 +220,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#359]: https://github.com/WarHub/wham/pull/359
 [#358]: https://github.com/WarHub/wham/pull/358
 [#362]: https://github.com/WarHub/wham/pull/362
+[#360]: https://github.com/WarHub/wham/pull/360
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
