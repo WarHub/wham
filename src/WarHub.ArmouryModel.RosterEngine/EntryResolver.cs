@@ -283,6 +283,16 @@ public static class EntryResolver
     /// the entry's own ID or resolved target ID directly.
     /// </summary>
     public static AvailableEntry FindByEntryId(IReadOnlyList<AvailableEntry> available, string entryId)
+        => FindByEntryIdOrDefault(available, entryId)
+           ?? throw new ArgumentException(
+               $"Entry '{entryId}' not found among {available.Count} available entries.",
+               nameof(entryId));
+
+    /// <summary>
+    /// <see cref="FindByEntryId"/> that answers <see langword="null"/> instead of throwing when no
+    /// available entry matches.
+    /// </summary>
+    internal static AvailableEntry? FindByEntryIdOrDefault(IReadOnlyList<AvailableEntry> available, string entryId)
     {
         foreach (var avail in available)
         {
@@ -297,9 +307,7 @@ public static class EntryResolver
             var resolved = avail.Symbol.ReferencedEntry ?? avail.Symbol;
             if (resolved.Id == entryId) return avail;
         }
-        throw new ArgumentException(
-            $"Entry '{entryId}' not found among {available.Count} available entries.",
-            nameof(entryId));
+        return null;
     }
 }
 

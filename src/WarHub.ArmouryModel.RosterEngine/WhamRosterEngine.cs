@@ -1,6 +1,7 @@
 using WarHub.ArmouryModel.Concrete;
 using WarHub.ArmouryModel.EditorServices;
 using WarHub.ArmouryModel.Source;
+using WarHub.ArmouryModel.Source.BattleScribe;
 
 namespace WarHub.ArmouryModel.RosterEngine;
 
@@ -53,6 +54,86 @@ public sealed class WhamRosterEngine
         var rosterTree = SourceTree.CreateForRoot(rosterNode);
         var compilation = WhamCompilation.CreateRosterCompilation([rosterTree], catalogCompilation);
         return new RosterState(compilation);
+    }
+
+    // ──────────────────────────────────────────────────────────────────────
+    //  Roster persistence (.ros load, export, reload)
+    // ──────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Loads a roster from its BattleScribe <c>.ros</c> XML and re-links it against the game system
+    /// and catalogues of <paramref name="catalogCompilation"/>. The result is a new, live
+    /// <see cref="RosterState"/>: every operation of this engine works on it exactly as on a roster
+    /// the engine built, and every node keeps the id the document gave it.
+    /// <para>
+    /// Choices the document records (forces, selections, numbers, names, customisations, ids) are
+    /// kept; what the engine derives from game data (costs, categories, cost totals) is derived
+    /// again rather than trusted. See <see cref="LoadRoster(WhamCompilation, RosterNode)"/>.
+    /// </para>
+    /// </summary>
+    /// <param name="catalogCompilation">The catalogue compilation the roster is edited against.</param>
+    /// <param name="rosterXml">The <c>.ros</c> document; its root element is <c>roster</c>.</param>
+    /// <exception cref="RosterLoadException">
+    /// The document is not well-formed, is not a roster, has no <c>&lt;forces&gt;</c> element, or
+    /// references a game system, catalogue or entry the compilation does not hold. Nothing is
+    /// loaded; the caller's current state is unaffected.
+    /// </exception>
+    public RosterState LoadRoster(WhamCompilation catalogCompilation, string rosterXml)
+        => LoadRoster(catalogCompilation, RosterLoader.Parse(rosterXml));
+
+    /// <summary>
+    /// Re-links an already deserialized roster against the game system and catalogues of
+    /// <paramref name="catalogCompilation"/> and returns it as a new, live <see cref="RosterState"/>.
+    /// <para>
+    /// Forces and selections are resolved the way this engine resolves them when it adds them: a
+    /// force through its <c>catalogueId</c> and force entry, a root selection among its force
+    /// catalogue's available entries, a child selection among its parent entry's children. Each
+    /// selection's costs and categories, each force's categories, the roster's cost totals and a cost
+    /// limit for every cost type are then derived from those entries. A category node of the same
+    /// entry as one in the document keeps that node's id and notes.
+    /// </para>
+    /// </summary>
+    /// <exception cref="RosterLoadException">
+    /// The roster names another game system, or a catalogue, force entry or selection entry the
+    /// compilation does not offer where the roster uses it.
+    /// </exception>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Public API of WhamRosterEngine; instance method like the rest of the engine API.")]
+    public RosterState LoadRoster(WhamCompilation catalogCompilation, RosterNode roster)
+    {
+        var linked = RosterLoader.Link(roster, catalogCompilation);
+        var rosterTree = SourceTree.CreateForRoot(linked);
+        var compilation = WhamCompilation.CreateRosterCompilation([rosterTree], catalogCompilation);
+        return new RosterState(compilation);
+    }
+
+    /// <summary>
+    /// Serializes the state's roster to its BattleScribe <c>.ros</c> XML, as wham writes data files
+    /// (<see cref="Source.BattleScribe.BattleScribeXmlSerializer"/>). Every node is written with its
+    /// id, so <see cref="LoadRoster(WhamCompilation, string)"/> restores the same ids.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Public API of WhamRosterEngine; instance method like the rest of the engine API.")]
+    public string ExportRosterXml(RosterState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        using var writer = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        state.RosterRequired.Serialize(writer);
+        return writer.ToString();
+    }
+
+    /// <summary>
+    /// Saves the state's roster to <c>.ros</c> XML and loads it straight back against the same
+    /// catalogue compilation: the result is what a fresh load of the saved file produces.
+    /// </summary>
+    /// <exception cref="RosterLoadException">
+    /// The saved document cannot be loaded back — for instance a roster with no forces, whose saved
+    /// form has no <c>&lt;forces&gt;</c> element. The caller's current state is unaffected.
+    /// </exception>
+    public RosterState ReloadRoster(RosterState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var catalogCompilation = state.Compilation.CatalogueReference as WhamCompilation
+            ?? throw new InvalidOperationException("The roster state has no catalogue compilation to reload against.");
+        return LoadRoster(catalogCompilation, ExportRosterXml(state));
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -538,7 +619,7 @@ public sealed class WhamRosterEngine
     /// Builds <see cref="CostNode"/> array for a new selection.
     /// Uses the entry's own costs; for links with no costs, falls back to the resolved target.
     /// </summary>
-    private static CostNode[] BuildSelectionCosts(ISelectionEntryContainerSymbol entry)
+    internal static CostNode[] BuildSelectionCosts(ISelectionEntryContainerSymbol entry)
     {
         var costs = entry.Costs;
 
@@ -572,7 +653,7 @@ public sealed class WhamRosterEngine
     /// If <paramref name="sourceGroup"/> is provided, its categories are also inherited
     /// (without duplicating entries already present from the entry itself).
     /// </summary>
-    private static CategoryNode[] BuildSelectionCategories(
+    internal static CategoryNode[] BuildSelectionCategories(
         ISelectionEntryContainerSymbol entry,
         ISelectionEntryGroupSymbol? sourceGroup)
     {
@@ -758,7 +839,7 @@ public sealed class WhamRosterEngine
     /// to the actual category entry definition. The <see cref="ICategoryEntrySymbol.IsPrimaryCategory"/>
     /// flag is preserved on the resulting node.
     /// </summary>
-    private static CategoryNode[] BuildForceCategories(IForceEntrySymbol forceEntry)
+    internal static CategoryNode[] BuildForceCategories(IForceEntrySymbol forceEntry)
     {
         var list = new List<CategoryNode>();
         foreach (var catSym in forceEntry.Categories)
