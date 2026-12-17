@@ -96,7 +96,8 @@ public sealed class SpecRosterEngineAdapter : IRosterEngine
         return new ActionOutputs
         {
             ForceId = result.ForceId,
-            Selections = result.Selections
+            Selections = result.Selections,
+            Categories = CollectForceCategories(result.ForceId),
         };
     }
 
@@ -112,7 +113,11 @@ public sealed class SpecRosterEngineAdapter : IRosterEngine
         var result = engine.AddChildForceById(state, parentForceId, forceEntry, catalogue);
         _state = result.State;
 
-        return new ActionOutputs { ForceId = result.ForceId };
+        return new ActionOutputs
+        {
+            ForceId = result.ForceId,
+            Categories = CollectForceCategories(result.ForceId),
+        };
     }
 
     public void RemoveForce(string forceId)
@@ -166,7 +171,12 @@ public sealed class SpecRosterEngineAdapter : IRosterEngine
     {
         var result = EnsureEngine().DuplicateForceById(EnsureState(), forceId);
         _state = result.State;
-        return new ActionOutputs { ForceId = result.ForceId! };
+        return new ActionOutputs
+        {
+            ForceId = result.ForceId!,
+            // The new force's own category nodes, not the source force's.
+            Categories = CollectForceCategories(result.ForceId),
+        };
     }
 
     public void SetCostLimit(string costTypeId, decimal value)
@@ -230,6 +240,59 @@ public sealed class SpecRosterEngineAdapter : IRosterEngine
 
     private WhamRosterState EnsureState()
         => _state ?? throw new InvalidOperationException("Engine not set up. Call Setup first.");
+
+    /// <summary>
+    /// The <c>categories</c> output of a step that created a force: category entry id → the ids of
+    /// the force's own category nodes of that entry, in force order. Keyed by the same id
+    /// <see cref="StateMapper"/> reports as a category's <c>EntryId</c>. Null when the force has none.
+    /// </summary>
+    private Dictionary<string, List<string>>? CollectForceCategories(string? forceId)
+    {
+        if (forceId is null || EnsureState().RosterSymbol is not { } roster)
+        {
+            return null;
+        }
+
+        var force = FindForce(roster.Forces, forceId);
+        if (force is null)
+        {
+            return null;
+        }
+
+        Dictionary<string, List<string>>? map = null;
+        foreach (var cat in force.Categories)
+        {
+            var entryId = cat.SourceEntry.Id;
+            if (string.IsNullOrEmpty(entryId) || string.IsNullOrEmpty(cat.Id))
+            {
+                continue;
+            }
+
+            map ??= new(StringComparer.Ordinal);
+            if (!map.TryGetValue(entryId, out var ids))
+            {
+                map[entryId] = ids = [];
+            }
+            ids.Add(cat.Id);
+        }
+        return map;
+
+        static IForceSymbol? FindForce(ImmutableArray<IForceSymbol> forces, string id)
+        {
+            foreach (var f in forces)
+            {
+                if (f.Id == id)
+                {
+                    return f;
+                }
+                if (FindForce(f.Forces, id) is { } nested)
+                {
+                    return nested;
+                }
+            }
+            return null;
+        }
+    }
 
     private static ICatalogueSymbol ResolveCatalogueById(WhamCompilation compilation, string catalogueId)
     {

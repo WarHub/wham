@@ -151,10 +151,23 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 
 ## Conformance testing
 
-- Specs in `lib/battlescribe-spec/specs/{category}/{id}.yaml`
+- Specs in `lib/battlescribe-spec/specs/roster/{category}/{id}.yaml`, read from disk: the
+  test project copies the submodule's `specs/` folder next to the test assembly, so an
+  `expectedFile` step finds its snapshot beside the spec. wham's own snapshot is the
+  `{id}.{stepId}.wham.ros` override; without one the spec is held to the NewRecruit base.
+  The gamedata specs under `specs/gamedata/` are listed too and reported as skipped
+  (wham's adapter runs roster specs only)
 - Engine name: **"wham"** (registered in `ConformanceTests.cs`)
 - Per-engine overrides: specs can have `engines.wham:` section for wham-specific expectations
-- Error format: `on='ownerType ownerEntryId', from='entryId/constraintId'`
+- Error format: `on: '<kind> ${{ steps.<step>.<output> }}', from: 'entryId/constraintId'`.
+  `on:` names the roster NODE the engine raised the error on (`ValidationErrorState.RaisedOnType`
+  plus `RaisedOnId`, a node id minted per run), never a catalogue entry; `roster` and `group`
+  are written bare. `ConstraintEvaluator` raises each validation diagnostic on a symbol
+  (`RosterValidationDiagnosticInfo.RaisedOn`: roster, force, category node or selection) and
+  `StateMapper` reports that symbol's id; where BattleScribe raises nothing (an uncategorised
+  root entry), the base expectation is the entry's first selection
+- Step outputs `selections` and `categories` map an entry id to the LIST of node ids the step
+  created for it, in roster order (`${{ steps.x.selections.se-a }}` is the first)
 - `errors:` = exact set match; `errorsContain:` = subset match
 - Run single spec: `dotnet test tests/WarHub.ArmouryModel.RosterEngine.Tests/ --filter "DisplayName~my-spec-id"`
 

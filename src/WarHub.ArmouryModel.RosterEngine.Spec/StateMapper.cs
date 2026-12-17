@@ -17,10 +17,22 @@ internal sealed class StateMapper
     private readonly IRosterSymbol _roster;
     private readonly WhamCompilation _compilation;
 
+    /// <summary>
+    /// The game system's hidden cost types. A cost reports its type's <c>hidden</c> flag on every
+    /// instance, roster total and selection alike; the symbol API does not expose it, so it is read
+    /// off the game system declaration once per mapping.
+    /// </summary>
+    private readonly HashSet<string> _hiddenCostTypeIds;
+
     public StateMapper(IRosterSymbol roster, WhamCompilation compilation)
     {
         _roster = roster;
         _compilation = compilation;
+        _hiddenCostTypeIds = new HashSet<string>(
+            compilation.GlobalNamespace.RootCatalogue.GetGamesystemDeclaration()?.CostTypes
+                .Where(ct => ct.Hidden && ct.Id is not null)
+                .Select(ct => ct.Id!) ?? [],
+            StringComparer.Ordinal);
     }
 
     public ProtocolRosterState MapRosterState()
@@ -67,7 +79,7 @@ internal sealed class StateMapper
         var selections = new List<SelectionState>(force.Selections.Length);
         foreach (var sel in SelectionOrdering.GetSortedSelections(force))
         {
-            selections.Add(MapSelection(sel));
+            selections.Add(MapSelection(sel, _hiddenCostTypeIds));
         }
 
         var profiles = MapProfiles(force.EffectiveSourceEntry.Resources);
@@ -105,17 +117,17 @@ internal sealed class StateMapper
         };
     }
 
-    private static SelectionState MapSelection(ISelectionSymbol sel)
+    private static SelectionState MapSelection(ISelectionSymbol sel, HashSet<string> hiddenCostTypeIds)
     {
         var children = new List<SelectionState>(sel.Selections.Length);
         foreach (var child in SelectionOrdering.GetSortedChildSelections(sel))
         {
-            children.Add(MapSelection(child));
+            children.Add(MapSelection(child, hiddenCostTypeIds));
         }
 
         var eff = sel.EffectiveSourceEntry;
 
-        var costs = MapSelectionCosts(eff, sel.SelectedCount);
+        var costs = MapSelectionCosts(eff, sel.SelectedCount, hiddenCostTypeIds);
         var categories = MapSelectionCategories(eff);
         var profiles = MapProfiles(eff.Resources);
         var rules = MapRules(eff.Resources);
@@ -227,6 +239,7 @@ internal sealed class StateMapper
         {
             var entryId = cat.ReferencedEntry?.Id ?? cat.Id;
             categories.Add(new CategoryState(
+                Id: null,
                 Name: cat.Name,
                 EntryId: entryId,
                 Primary: cat == eff.PrimaryCategory,
@@ -241,6 +254,7 @@ internal sealed class StateMapper
         var categories = new List<CategoryState>(force.Categories.Length + 1);
         // Prepend synthetic "Uncategorised" category (BattleScribe convention)
         categories.Add(new CategoryState(
+            Id: null,
             Name: "Uncategorised",
             EntryId: "(No Category)",
             Primary: false,
@@ -250,11 +264,13 @@ internal sealed class StateMapper
         {
             var entryId = cat.SourceEntry.Id;
             categories.Add(new CategoryState(
+                Id: cat.Id,
                 Name: cat.Name,
                 EntryId: entryId,
                 Primary: cat.IsPrimaryCategory,
                 PublicationId: cat.PublicationReference?.PublicationId,
                 Page: cat.Page,
+                CustomName: cat.CustomName,
                 CustomNotes: cat.CustomNotes));
         }
         return categories;
@@ -308,15 +324,17 @@ internal sealed class StateMapper
     // ──────────────────────────────────────────────────────────────────
 
     private static List<CostState> MapSelectionCosts(
-        ISelectionEntryContainerSymbol eff, int selectedCount)
+        ISelectionEntryContainerSymbol eff, int selectedCount, HashSet<string> hiddenCostTypeIds)
     {
         var costs = new List<CostState>(eff.Costs.Length);
         foreach (var cost in eff.Costs)
         {
+            var typeId = cost.Type!.Id!;
             costs.Add(new CostState(
                 Name: cost.Name,
-                TypeId: cost.Type!.Id!,
-                Value: cost.Value * selectedCount));
+                TypeId: typeId,
+                Value: cost.Value * selectedCount,
+                Hidden: hiddenCostTypeIds.Contains(typeId)));
         }
         return costs;
     }
@@ -337,7 +355,8 @@ internal sealed class StateMapper
                 result.Add(new CostState(
                     Name: rosterCost.Name,
                     TypeId: typeId,
-                    Value: totals.GetValueOrDefault(typeId, 0)));
+                    Value: totals.GetValueOrDefault(typeId, 0),
+                    Hidden: _hiddenCostTypeIds.Contains(typeId)));
             }
         }
         return result;
@@ -401,22 +420,29 @@ internal sealed class StateMapper
         var result = new List<ValidationErrorState>(diagnostics.Length);
         foreach (var diagnostic in diagnostics)
         {
-            if (diagnostic is WhamDiagnostic whamDiag && whamDiag.DiagnosticInfo is WhamDiagnosticInfo info)
+            if (diagnostic is not WhamDiagnostic { DiagnosticInfo: RosterValidationDiagnosticInfo info })
             {
-                var args = info.Args;
-                var ownerType = args.Length > 0 ? args[0] as string : null;
-                var ownerEntryId = args.Length > 1 ? args[1] as string : null;
-                if (ownerEntryId is "") ownerEntryId = null;
-                var entryId = args.Length > 2 ? args[2] as string : null;
-                var constraintId = args.Length > 3 ? args[3] as string : null;
-                if (constraintId is "") constraintId = null;
-                result.Add(new ValidationErrorState(
-                    Message: diagnostic.GetMessage(CultureInfo.InvariantCulture),
-                    OwnerType: ownerType,
-                    OwnerEntryId: ownerEntryId,
-                    EntryId: entryId,
-                    ConstraintId: constraintId));
+                continue;
             }
+
+            // The node the engine raised the error on, as the engine reported it: its kind, its
+            // runtime node id and its catalogue entry id.
+            var (raisedOnType, raisedOnId, raisedOnEntryId) = info.RaisedOn switch
+            {
+                IRosterSymbol roster => ("roster", roster.Id, (string?)null),
+                IForceSymbol force => ("force", force.Id, force.SourceEntry.Id),
+                ICategorySymbol category => ("category", category.Id, category.SourceEntry.Id),
+                ISelectionSymbol selection => ("selection", selection.Id, selection.SourceEntryPath.SourceEntries.LastOrDefault()?.Id),
+                var other => throw new InvalidOperationException(
+                    $"A validation error was raised on a {other.Kind} symbol, which is not a roster node."),
+            };
+            result.Add(new ValidationErrorState(
+                Message: diagnostic.GetMessage(CultureInfo.InvariantCulture),
+                EntryId: info.RuleEntryId,
+                ConstraintId: info.RuleId is "" ? null : info.RuleId,
+                RaisedOnType: raisedOnType,
+                RaisedOnId: raisedOnId,
+                RaisedOnEntryId: raisedOnEntryId));
         }
         return result;
     }

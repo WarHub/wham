@@ -23,4 +23,13 @@
     <ProjectReference Include="..\..\src\WarHub.ArmouryModel.RosterEngine.Spec\WarHub.ArmouryModel.RosterEngine.Spec.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      The conformance specs and their export snapshots, read from disk so that an
+      expectedFile step finds its snapshot next to the spec (SpecLoader.FindRosterSpecsDirectory
+      looks for specs/ above the test assembly).
+    -->
+    <None Include="..\..\lib\battlescribe-spec\specs\**\*" LinkBase="specs" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
 </Project>

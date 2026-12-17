@@ -31,20 +31,22 @@ public sealed class MutationResult
     public string? SelectionId { get; init; }
 
     /// <summary>
-    /// Map of entryId → selectionId for auto-created child selections.
+    /// Map of entryId → the ids of every auto-created child selection of that entry, in roster
+    /// order. A list, not one id: a step routinely creates two selections of one entry (a
+    /// <c>min: 2</c> auto-add), and a single id per entry left the other one unnameable.
     /// For "linkId::targetId" format entry IDs, the key is the targetId portion.
     /// Does not include the primary selection (identified by <see cref="SelectionId"/>).
     /// Null when no auto-created children exist.
     /// </summary>
-    public Dictionary<string, string>? Selections { get; init; }
+    public Dictionary<string, List<string>>? Selections { get; init; }
 
     /// <summary>
     /// Builds the <see cref="Selections"/> map from a created selection subtree,
     /// excluding the root selection itself (which is the primary).
     /// </summary>
-    internal static Dictionary<string, string>? CollectSelectionMap(SelectionNode rootSelection)
+    internal static Dictionary<string, List<string>>? CollectSelectionMap(SelectionNode rootSelection)
     {
-        Dictionary<string, string>? map = null;
+        Dictionary<string, List<string>>? map = null;
         CollectSelectionsRecursive(rootSelection.Selections, ref map);
         return map;
     }
@@ -53,9 +55,9 @@ public sealed class MutationResult
     /// Builds the <see cref="Selections"/> map from all selections in a force subtree,
     /// including the force's direct selections and nested forces.
     /// </summary>
-    internal static Dictionary<string, string>? CollectSelectionMapFromForce(ForceNode force)
+    internal static Dictionary<string, List<string>>? CollectSelectionMapFromForce(ForceNode force)
     {
-        Dictionary<string, string>? map = null;
+        Dictionary<string, List<string>>? map = null;
         CollectSelectionsRecursive(force.Selections, ref map);
         foreach (var childForce in force.Forces)
         {
@@ -64,7 +66,7 @@ public sealed class MutationResult
         return map;
     }
 
-    private static void CollectSelectionMapFromForce(ForceNode force, ref Dictionary<string, string>? map)
+    private static void CollectSelectionMapFromForce(ForceNode force, ref Dictionary<string, List<string>>? map)
     {
         CollectSelectionsRecursive(force.Selections, ref map);
         foreach (var childForce in force.Forces)
@@ -75,7 +77,7 @@ public sealed class MutationResult
 
     private static void CollectSelectionsRecursive(
         IReadOnlyList<SelectionNode> selections,
-        ref Dictionary<string, string>? map)
+        ref Dictionary<string, List<string>>? map)
     {
         foreach (var sel in selections)
         {
@@ -83,7 +85,11 @@ public sealed class MutationResult
             if (key is not null && sel.Id is not null)
             {
                 map ??= new(StringComparer.Ordinal);
-                map.TryAdd(key, sel.Id);
+                if (!map.TryGetValue(key, out var ids))
+                {
+                    map[key] = ids = [];
+                }
+                ids.Add(sel.Id);
             }
             CollectSelectionsRecursive(sel.Selections, ref map);
         }

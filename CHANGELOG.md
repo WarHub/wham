@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **battlescribe-spec moves to main (3759da7)**, from 38527f2, and the spec
+  adapter follows its TestKit: a step's `selections` output and the engine's
+  `MutationResult.Selections` map an entry id to every selection node created
+  for it, in roster order, instead of one id (**breaking** for
+  `MutationResult.Selections`); `addForce`, `addChildForce` and `duplicateForce`
+  report the new force's category nodes (`categories`); force categories carry
+  their node id; every cost reports its cost type's `hidden` flag; validation
+  errors fill `RaisedOnType`/`RaisedOnEntryId` (the TestKit dropped
+  `OwnerType`/`OwnerEntryId`). The suite at that revision is larger and asks
+  more of an engine: 69 of its roster specs failed on wham at first. They pass
+  with the changes listed under Fixed and the roster load and export above.
+  ([#358])
+
 - **.NET 11**: the libraries and the `wham` tool are built for both `net10.0`
   and `net11.0`, so every package carries an asset for each runtime; consumers
   on .NET 10 keep working unchanged. The tests run on both runtimes. Building
@@ -61,6 +74,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   top-level forces. The adapter also tracks the cost types the loaded
   catalogues use rather than those of the forces present, so a roster whose
   forces were all removed still reports them, at zero. ([#360])
+- **Validation errors name the roster node they are raised on**, as
+  BattleScribe places them: a root entry's constraint on the category node of
+  its primary category (the entry's first selection when it has none), a child
+  entry's on its parent selection, force- and roster-scoped ones on the force
+  or the roster, category constraints on the force's category node. The new
+  internal `RosterValidationDiagnosticInfo` carries the raising symbol and the
+  rule identity (`entryId/constraintId`, or the reserved `hidden`,
+  `collective` and cost-limit ids), and the spec adapter reports it in
+  `ValidationErrorState`. Along the way the evaluator follows BattleScribe
+  more closely: nested forces are validated and counted toward cost limits; a
+  link's own constraints and its target's are checked separately; a hidden
+  entry with selections raises one `(hidden)` error and its constraints are
+  not checked; entries inside groups are validated against their parent
+  selection; sibling selections of an entry whose children are all collective
+  must carry the same number of each collective child; a selection counts
+  toward a link only when it was made from that link, not when its path merely
+  passes through it (descendants of a linked selection were counted as more of
+  it); cost-valued constraints get their own codes (`WHAM0111`/`WHAM0112`);
+  and messages use BattleScribe's wording ("has 1 too many selections of",
+  "is over the pts limit by"). The spec adapter also reports a force
+  category's custom name. Turns 39 battlescribe-spec roster specs green.
+  ([#362])
+- **An exported roster records what BattleScribe records.** `ExportRosterXml`
+  wrote each selection's stored costs, which are its entry's costs before
+  modifiers, so a cost a modifier changed was saved at its base value, and the
+  roster's totals with it; it now writes each selection's effective costs and
+  their totals. It no longer writes a `-1` cost limit for a cost type without a
+  limit, which BattleScribe never writes, and it lists BattleScribe's
+  `Uncategorised` category first in every force. Duplicating a force or a
+  selection copied its category nodes with their ids, so two nodes of the roster
+  shared an id; the copy now gets ids of its own. The conformance suite reads
+  the specs from disk, so the two that compare an export with a snapshot
+  (`roster-fractional-cost-export`, `protocol-kitchen-sink`) run against wham's
+  own snapshots ([WarHub/battlescribe-spec#603]). No published package changes.
+  ([#364])
 
 ## [0.15.0] - 2026-12-16
 
@@ -198,9 +246,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
+[#358]: https://github.com/WarHub/wham/pull/358
 [#359]: https://github.com/WarHub/wham/pull/359
 [#360]: https://github.com/WarHub/wham/pull/360
 [#361]: https://github.com/WarHub/wham/pull/361
+[#362]: https://github.com/WarHub/wham/pull/362
+[#364]: https://github.com/WarHub/wham/pull/364
+[WarHub/battlescribe-spec#603]: https://github.com/WarHub/battlescribe-spec/pull/603
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28

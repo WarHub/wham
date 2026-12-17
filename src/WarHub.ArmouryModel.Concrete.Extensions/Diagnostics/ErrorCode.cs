@@ -25,4 +25,8 @@ internal enum ErrorCode
     WRN_MinCategoryCountViolation = 106,
     WRN_MaxCategoryCountViolation = 107,
     WRN_CostRepeatCycle = 108,
+    WRN_HiddenEntrySelected = 109,
+    WRN_CollectiveCountMismatch = 110,
+    WRN_MinCostViolation = 111,
+    WRN_MaxCostViolation = 112,
 }
