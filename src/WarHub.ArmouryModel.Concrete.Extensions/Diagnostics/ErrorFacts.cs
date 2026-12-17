@@ -66,24 +66,37 @@ internal static partial class ErrorFacts
                 "Multiple candidates for binding this reference were found (ref='{0}' in {1}).",
             ErrorCode.ERR_UnviableBindingCandidates =>
                 "There were candidates for binding this reference (ref='{0}' in {1}), but were disallowed due to some rules (visibility, scope).",
+            // Roster validation. Worded as BattleScribe words them: {0} is the node the error is
+            // raised on, {1} the shortfall or excess, {2} "of" (an entry) or "from" (a group),
+            // {3} the counted entry, {4} the limit, {5} a suffix (percent basis, " each").
             ErrorCode.WRN_MinSelectionCountViolation =>
-                "Minimum selection count not met: on='{0}', from='{1}', min={2}, actual={3}.",
+                "{0} must have {1} more selections {2} {3} (minimum {4}{5})",
             ErrorCode.WRN_MaxSelectionCountViolation =>
-                "Maximum selection count exceeded: on='{0}', from='{1}', max={2}, actual={3}.",
+                "{0} has {1} too many selections {2} {3} (maximum {4}{5})",
             ErrorCode.WRN_BelowCostLimit =>
                 "Below cost limit: on='{0}', from='{1}', min={2}, actual={3}.",
+            // {0} the roster, {1} the cost type's name, {2} the overrun.
             ErrorCode.WRN_ExceedsCostLimit =>
-                "Exceeds cost limit: on='{0}', from='{1}', max={2}, actual={3}.",
+                "{0} is over the {1} limit by {2}{1}",
             ErrorCode.WRN_MinForceCountViolation =>
-                "Minimum force count not met: on='{0}', from='{1}', min={2}, actual={3}.",
+                "{0} must have {1} more forces {2} {3} (minimum {4}{5})",
             ErrorCode.WRN_MaxForceCountViolation =>
-                "Maximum force count exceeded: on='{0}', from='{1}', max={2}, actual={3}.",
+                "{0} has {1} too many forces {2} {3} (maximum {4}{5})",
             ErrorCode.WRN_MinCategoryCountViolation =>
-                "Minimum category count not met: on='{0}', from='{1}', min={2}, actual={3}.",
+                "{0} must have {1} more selections {2} {3} (minimum {4}{5})",
             ErrorCode.WRN_MaxCategoryCountViolation =>
-                "Maximum category count exceeded: on='{0}', from='{1}', max={2}, actual={3}.",
+                "{0} has {1} too many selections {2} {3} (maximum {4}{5})",
             ErrorCode.WRN_CostRepeatCycle =>
-                "Cost-field repeat cycle detected: entry '{2}' has a modifier repeat that transitively depends on its own cost. The looping modifier is not applied.",
+                "Cost-field repeat cycle detected: entry '{0}' has a modifier repeat that transitively depends on its own cost. The looping modifier is not applied.",
+            ErrorCode.WRN_HiddenEntrySelected =>
+                "{0} cannot have any selections of {1} (hidden)",
+            ErrorCode.WRN_CollectiveCountMismatch =>
+                "All {0}s must have the same number of selections from {1}",
+            // Cost-valued constraints; {6} is the cost type's name.
+            ErrorCode.WRN_MinCostViolation =>
+                "{0} must spend {1}{6} more {2} {3} (minimum {4}{6}{5})",
+            ErrorCode.WRN_MaxCostViolation =>
+                "{0} has spent {1}{6} too much {2} {3} (maximum {4}{6}{5})",
             _ => code.ToString(),
         };
 

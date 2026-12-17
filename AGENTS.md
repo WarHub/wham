@@ -158,8 +158,10 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 - Error format: `on: '<kind> ${{ steps.<step>.<output> }}', from: 'entryId/constraintId'`.
   `on:` names the roster NODE the engine raised the error on (`ValidationErrorState.RaisedOnType`
   plus `RaisedOnId`, a node id minted per run), never a catalogue entry; `roster` and `group`
-  are written bare. wham's constraint diagnostics carry an owner type and owner entry id but no
-  node id yet, so node-addressed error assertions fail until the evaluator reports the node
+  are written bare. `ConstraintEvaluator` raises each validation diagnostic on a symbol
+  (`RosterValidationDiagnosticInfo.RaisedOn`: roster, force, category node or selection) and
+  `StateMapper` reports that symbol's id; where BattleScribe raises nothing (an uncategorised
+  root entry), the base expectation is the entry's first selection
 - Step outputs `selections` and `categories` map an entry id to the LIST of node ids the step
   created for it, in roster order (`${{ steps.x.selections.se-a }}` is the first)
 - `errors:` = exact set match; `errorsContain:` = subset match

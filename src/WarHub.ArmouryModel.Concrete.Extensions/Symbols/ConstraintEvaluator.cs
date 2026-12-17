@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using WarHub.ArmouryModel.Source;
 
 namespace WarHub.ArmouryModel.Concrete;
@@ -7,6 +8,23 @@ namespace WarHub.ArmouryModel.Concrete;
 /// Evaluates constraints on roster selections and generates diagnostics.
 /// Works directly with Symbol types from Compilation.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Every error is raised on a roster NODE, the way BattleScribe raises it: on the node that did
+/// the counting, which is the node the constraint's scope resolves to. A <c>parent</c>-scoped
+/// constraint on a root entry is raised on the force's category node for the entry's primary
+/// category; on a child entry, on the parent selection. A <c>force</c> scope is raised on the
+/// force, a <c>roster</c> scope on the roster, a cost limit on the roster. A hidden entry with
+/// selections is raised on the node that holds them (the category, or the parent selection).
+/// Entry-group constraints are raised on the owning selection: a group is not a roster node.
+/// </para>
+/// <para>
+/// One deliberate departure: BattleScribe validates no category for an entry without one (its
+/// "No Category" pseudo-category is skipped), so a <c>parent</c>-scoped or hidden violation on an
+/// uncategorised root entry raises nothing there. Here it is raised on the first selection of the
+/// violating entry, which is what the conformance specs record as the expected behaviour.
+/// </para>
+/// </remarks>
 internal static class ConstraintEvaluator
 {
     public static void Evaluate(RosterSymbol roster, WhamCompilation compilation, DiagnosticBag diagnostics)
@@ -17,18 +35,20 @@ internal static class ConstraintEvaluator
 
     private sealed class Evaluator
     {
-        private enum CountKeyKind { Entry, Group }
-        private readonly record struct CountKey(string Id, CountKeyKind Kind);
-
         private readonly RosterSymbol _roster;
         private readonly WhamCompilation _compilation;
         private readonly DiagnosticBag _diagnostics;
         private readonly EffectiveEntryCache _effectiveCache;
-        private readonly Dictionary<string, ISelectionEntryContainerSymbol> _entryIndex;
-        private readonly Dictionary<string, ICategoryEntrySymbol> _categoryIndex;
         private readonly Dictionary<string, IForceEntrySymbol> _forceEntryIndex;
         // Maps shared entry target ID → set of link IDs that reference it
         private readonly Dictionary<string, HashSet<string>> _sharedEntryLinkIds;
+        // Maps entry link ID → its target's ID, and the IDs of links that target a group.
+        private readonly Dictionary<string, string> _linkTargets;
+        private readonly HashSet<string> _groupLinkIds;
+        // BattleScribe raises a constraint counted on a link-reached (shared) entry once per node,
+        // however many times it is reached: through two links, or once per force for a roster
+        // scope. Keyed by (node, counted entry id, constraint id).
+        private readonly HashSet<(ISymbol Node, string EntryId, string ConstraintId)> _raisedOnce;
 
         public Evaluator(
             RosterSymbol roster,
@@ -39,24 +59,35 @@ internal static class ConstraintEvaluator
             _compilation = compilation;
             _diagnostics = diagnostics;
             _effectiveCache = roster.GetOrCreateEffectiveEntryCache();
-            _entryIndex = new Dictionary<string, ISelectionEntryContainerSymbol>(StringComparer.Ordinal);
-            _categoryIndex = new Dictionary<string, ICategoryEntrySymbol>(StringComparer.Ordinal);
             _forceEntryIndex = new Dictionary<string, IForceEntrySymbol>(StringComparer.Ordinal);
             _sharedEntryLinkIds = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            _linkTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+            _groupLinkIds = new HashSet<string>(StringComparer.Ordinal);
+            _raisedOnce = [];
             BuildIndex();
         }
 
         public void Run()
         {
-            for (int i = 0; i < _roster.Forces.Length; i++)
+            ValidateCostLimits();
+
+            foreach (var force in AllForces(_roster.Forces))
             {
-                var force = _roster.Forces[i];
-                ValidateForceSelections(force, i);
+                ValidateForce(force);
             }
 
             ValidateForceEntryConstraints();
-            ValidateCostLimits();
             ValidateCostRepeatCycles();
+        }
+
+        private static IEnumerable<ForceSymbol> AllForces(ImmutableArray<ForceSymbol> forces)
+        {
+            foreach (var force in forces)
+            {
+                yield return force;
+                foreach (var nested in AllForces(force.Forces))
+                    yield return nested;
+            }
         }
 
         // ──────────────────────────────────────────────────────────────────
@@ -67,7 +98,7 @@ internal static class ConstraintEvaluator
         {
             // Aggregate total costs from roster
             var totalCosts = new Dictionary<string, decimal>(StringComparer.Ordinal);
-            foreach (var force in _roster.Forces)
+            foreach (var force in AllForces(_roster.Forces))
             {
                 AggregateCostsRecursive(force.ChildSelections, totalCosts);
             }
@@ -81,8 +112,8 @@ internal static class ConstraintEvaluator
                 var actual = totalCosts.GetValueOrDefault(typeId, 0m);
                 if (actual > limitValue + 0.001m)
                 {
-                    _diagnostics.Add(ErrorCode.WRN_ExceedsCostLimit, Location.None,
-                        "roster", "", "costLimits", typeId);
+                    Raise(ErrorCode.WRN_ExceedsCostLimit, _roster, "costLimits", typeId,
+                        NodeName(_roster), rosterCost.CostType.Name, FormatNumber(actual - limitValue));
                 }
             }
         }
@@ -129,7 +160,7 @@ internal static class ConstraintEvaluator
             // Determine which cycle groups are actually present in the roster
             // (at least one participating selection must exist).
             var presentEntryIds = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var force in _roster.Forces)
+            foreach (var force in AllForces(_roster.Forces))
             {
                 foreach (var sel in FlattenSelections(force.ChildSelections))
                 {
@@ -149,9 +180,9 @@ internal static class ConstraintEvaluator
                 if (!present) continue;
 
                 // Use the smallest ID as the canonical representative to get a stable diagnostic.
+                // A data problem, not a count: raised on the roster.
                 var representative = group.Min(StringComparer.Ordinal)!;
-                _diagnostics.Add(ErrorCode.WRN_CostRepeatCycle, Location.None,
-                    "selection", representative, representative, "");
+                Raise(ErrorCode.WRN_CostRepeatCycle, _roster, representative, "", representative);
             }
         }
 
@@ -161,6 +192,8 @@ internal static class ConstraintEvaluator
 
         private void ValidateForceEntryConstraints()
         {
+            // BattleScribe evaluates a force entry's constraints once per force instance and hangs
+            // every result on the roster, so N forces over a limit raise N identical errors.
             var forceCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var force in _roster.Forces)
             {
@@ -184,366 +217,397 @@ internal static class ConstraintEvaluator
                         : 1;
                     var constraintValue = query.ReferenceValue ?? 0m;
 
-                    CheckConstraint(query.Comparison, constraintValue, count,
-                        entryId, "roster", null, constraint.Id ?? "");
+                    CheckConstraint(query, constraintValue, count, _roster,
+                        entryId, constraint.Id ?? "", forceEntry.Name, isGroup: false, suffix: "");
                 }
             }
         }
 
         // ──────────────────────────────────────────────────────────────────
-        //  Force selection constraints
+        //  Force validation: root entries, selections, force categories
         // ──────────────────────────────────────────────────────────────────
 
-        private void ValidateForceSelections(ForceSymbol force, int forceIndex)
+        private void ValidateForce(ForceSymbol force)
         {
-            var forceCatalogues = _roster.Forces
-                .Select(f => f.CatalogueReference.Catalogue)
-                .ToList();
-
-            var catalogue = forceIndex < forceCatalogues.Count
-                ? forceCatalogues[forceIndex]
-                : _compilation.GlobalNamespace.RootCatalogue;
+            var catalogue = force.CatalogueReference.Catalogue;
 
             // Collect force category IDs to filter constraint validation to relevant entries.
             var forceCategoryIds = GetForceCategoryIds(force);
 
-            var sharedChecked = new HashSet<(string constraintId, string entryId)>();
-
-            // Walk root-level entries in the catalogue (not descendants)
-            // Descendants' constraints are checked in ValidateChildConstraints
+            // Walk root-level entries in the catalogue (not descendants).
+            // Descendants' constraints are checked per parent selection in ValidateSelection.
             foreach (var entry in GetRootEntries(catalogue))
             {
-                var targetId = GetTargetEntryId(entry);
-                if (targetId is null) continue;
-
-                var isLink = entry.IsReference && entry.ReferencedEntry is not null;
-                var linkId = entry.Id; // link's own ID (same as targetId if not a link)
-
-                // Hidden entry validation: if entry is hidden but has selections, error
-                // This runs for ALL entries (not filtered by force categories)
-                if (IsEffectivelyHidden(entry, force))
-                {
-                    var hiddenCountId = isLink ? linkId! : targetId;
-                    var selCount = CountSelectionsInForce(hiddenCountId, force);
-                    if (selCount > 0)
-                    {
-                        _diagnostics.Add(ErrorCode.WRN_MaxSelectionCountViolation, Location.None,
-                            "selection", targetId, targetId, "hidden");
-                    }
-                }
-
-                // Skip constraint validation for entries not relevant to this force.
-                var effectiveEntry = entry.ReferencedEntry ?? entry;
-                if (!EntryMatchesForceCategories(effectiveEntry, forceCategoryIds))
-                    continue;
-
-                // Collect all constraints: link's own + shared target's
-                var constraintSources = new List<(IConstraintSymbol constraint, string sourceEntryId, bool isShared)>();
-                foreach (var c in entry.Constraints)
-                    constraintSources.Add((c, linkId ?? targetId, false));
-                if (isLink && entry.ReferencedEntry is ISelectionEntryContainerSymbol target)
-                {
-                    foreach (var c in target.Constraints)
-                        constraintSources.Add((c, targetId, c.Query.Options.HasFlag(QueryOptions.SharedConstraint)));
-                }
-
-                if (constraintSources.Count == 0) continue;
-
-                // Compute effective constraint values (modifiers can change constraint boundaries)
-                var effectiveValues = GetEffectiveConstraintValues(entry, null, force);
-                if (isLink && entry.ReferencedEntry is IContainerEntrySymbol refEntry)
-                {
-                    var refValues = GetEffectiveConstraintValues(refEntry, null, force);
-                    foreach (var (k, v) in refValues)
-                        effectiveValues.TryAdd(k, v);
-                }
-
-                // For shared constraints, merge link constraints of the same type
-                // and use the most restrictive value.
-                // Key by (direction, value kind, cost type) to avoid merging unrelated constraints.
-                var mergedShared = new Dictionary<string, (decimal value, string constraintId, QueryComparisonType comparison)>(StringComparer.Ordinal);
-                foreach (var (constraint, _, isShared) in constraintSources)
-                {
-                    if (!isShared) continue;
-                    var query = constraint.Query;
-                    var cid = constraint.Id ?? "";
-                    var val = effectiveValues.GetValueOrDefault(cid, query.ReferenceValue ?? 0m);
-                    var direction = query.Comparison == QueryComparisonType.GreaterThanOrEqual ? "min" : "max";
-                    var key = $"{direction}:{query.ValueKind}:{query.ValueTypeSymbol?.Id}";
-                    if (!mergedShared.TryGetValue(key, out var existing))
-                    {
-                        mergedShared[key] = (val, cid, query.Comparison);
-                    }
-                    else
-                    {
-                        if (direction == "max" && val < existing.value)
-                            mergedShared[key] = (val, existing.constraintId, existing.comparison);
-                        else if (direction == "min" && val > existing.value)
-                            mergedShared[key] = (val, existing.constraintId, existing.comparison);
-                    }
-                }
-                // Also merge link's OWN constraints into shared if both exist with same type.
-                // Only merge the link's own constraints (sourceEntryId != targetId).
-                // Target constraints with shared=false are evaluated independently per-link.
-                if (mergedShared.Count > 0)
-                {
-                    foreach (var (constraint, srcEntryId, isShared) in constraintSources)
-                    {
-                        if (isShared) continue;
-                        if (srcEntryId == targetId) continue; // target's shared=false → evaluate independently
-                        var query = constraint.Query;
-                        var cid = constraint.Id ?? "";
-                        var val = effectiveValues.GetValueOrDefault(cid, query.ReferenceValue ?? 0m);
-                        var direction = query.Comparison == QueryComparisonType.GreaterThanOrEqual ? "min" : "max";
-                        var key = $"{direction}:{query.ValueKind}:{query.ValueTypeSymbol?.Id}";
-                        if (mergedShared.TryGetValue(key, out var existing))
-                        {
-                            if (direction == "max" && val < existing.value)
-                                mergedShared[key] = (val, existing.constraintId, existing.comparison);
-                            else if (direction == "min" && val > existing.value)
-                                mergedShared[key] = (val, existing.constraintId, existing.comparison);
-                        }
-                    }
-                }
-                // Track which link constraint IDs were merged into shared
-                var mergedLinkConstraintIds = new HashSet<string>(StringComparer.Ordinal);
-                if (mergedShared.Count > 0)
-                {
-                    foreach (var (constraint, srcEntryId, isShared) in constraintSources)
-                    {
-                        if (isShared) continue;
-                        if (srcEntryId == targetId) continue; // target's shared=false → not merged
-                        var query = constraint.Query;
-                        var direction = query.Comparison == QueryComparisonType.GreaterThanOrEqual ? "min" : "max";
-                        var key = $"{direction}:{query.ValueKind}:{query.ValueTypeSymbol?.Id}";
-                        if (mergedShared.ContainsKey(key) && constraint.Id is not null)
-                            mergedLinkConstraintIds.Add(constraint.Id);
-                    }
-                }
-
-                foreach (var (constraint, sourceEntryId, isShared) in constraintSources)
-                {
-                    var query = constraint.Query;
-                    var constraintId = constraint.Id ?? "";
-
-                    // Skip link constraints that were merged into shared
-                    if (!isShared && mergedLinkConstraintIds.Contains(constraintId))
-                        continue;
-
-                    // Shared constraint: validate once per (constraintId, entryId)
-                    if (isShared || query.Options.HasFlag(QueryOptions.SharedConstraint))
-                    {
-                        if (!sharedChecked.Add((constraintId, targetId))) continue;
-                    }
-
-                    // field=forces on selection entry: BS always counts 0 forces
-                    if (query.ValueKind == QueryValueKind.ForceCount)
-                    {
-                        var forceConstraintValue = effectiveValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                        CheckConstraint(query.Comparison, forceConstraintValue, 0,
-                            sourceEntryId, "roster", null, constraintId);
-                        continue;
-                    }
-
-                    // Count selections or costs in scope
-                    // For shared constraints, count across ALL links to same shared entry
-                    var countId = isLink ? linkId! : targetId;
-                    var useSharedCounting = isShared || query.Options.HasFlag(QueryOptions.SharedConstraint);
-                    decimal count;
-                    if (query.ValueKind == QueryValueKind.SelectionCount)
-                    {
-                        count = useSharedCounting
-                            ? CountSharedSelectionsInScope(query, targetId, force)
-                            : CountSelectionsInScope(query, countId, force);
-                    }
-                    else if (query.ValueKind == QueryValueKind.MemberValue)
-                    {
-                        count = CountCostInScope(query, countId, force);
-                    }
-                    else
-                    {
-                        continue;
-                    }
-
-                    // Use merged value for shared constraints, raw value otherwise
-                    decimal constraintValue;
-                    if (isShared)
-                    {
-                        var direction = query.Comparison == QueryComparisonType.GreaterThanOrEqual ? "min" : "max";
-                        var mergeKey = $"{direction}:{query.ValueKind}:{query.ValueTypeSymbol?.Id}";
-                        constraintValue = mergedShared.TryGetValue(mergeKey, out var m)
-                            ? m.value
-                            : effectiveValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                    }
-                    else
-                    {
-                        constraintValue = effectiveValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                    }
-
-                    // Percent value support
-                    if (query.Options.HasFlag(QueryOptions.ValuePercentage))
-                    {
-                        var total = CountTotalSelectionsInScope(query, force);
-                        constraintValue = total * constraintValue / 100m;
-                        if (query.Options.HasFlag(QueryOptions.ValueRoundUp))
-                            constraintValue = Math.Ceiling(constraintValue);
-                    }
-
-                    var (ownerType, ownerEntryId) = GetOwnerForConstraint(
-                        query.Comparison, query.ScopeKind, entry, targetId);
-
-                    // For shared constraints, attribute error to shared entry
-                    var errorEntryId = isShared ? targetId : sourceEntryId;
-                    var errorConstraintId = constraintId;
-                    if (isShared)
-                    {
-                        var direction = query.Comparison == QueryComparisonType.GreaterThanOrEqual ? "min" : "max";
-                        var mergeKey = $"{direction}:{query.ValueKind}:{query.ValueTypeSymbol?.Id}";
-                        if (mergedShared.TryGetValue(mergeKey, out var m))
-                            errorConstraintId = m.constraintId;
-                    }
-
-                    CheckConstraint(query.Comparison, constraintValue, count,
-                        errorEntryId, ownerType, ownerEntryId, errorConstraintId);
-                }
+                ValidateRootEntry(entry, force, forceCategoryIds);
             }
 
-            // Validate child selection constraints
             var forceScopeChecked = new HashSet<(string entryId, IConstraintSymbol constraint)>();
             foreach (var sel in force.ChildSelections)
             {
-                ValidateChildConstraints(sel, force, forceScopeChecked);
+                ValidateSelection(sel, force, forceScopeChecked);
             }
 
-            // Validate category constraints
             ValidateCategoryConstraints(force);
         }
 
-        private void ValidateChildConstraints(
+        private void ValidateRootEntry(
+            ISelectionEntryContainerSymbol entry,
+            ForceSymbol force,
+            HashSet<string> forceCategoryIds)
+        {
+            var targetId = GetTargetEntryId(entry);
+            if (targetId is null) return;
+
+            var target = entry.IsReference ? entry.ReferencedEntry as ISelectionEntryContainerSymbol : null;
+            var isLink = target is not null;
+            // Selections made from a link carry the link's id in their path; count by it, so a
+            // link's own constraint counts only what that link created.
+            var countId = isLink ? entry.Id! : targetId;
+            var firstSelection = FirstSelectionOf(force.ChildSelections, countId);
+
+            // A hidden entry with selections is an error, raised on the node that holds them.
+            // This runs for ALL entries (not filtered by force categories).
+            if (IsEffectivelyHidden(entry, force))
+            {
+                if (CountSelectionsInForce(countId, force) > 0)
+                {
+                    var node = CategoryNodeFor(entry, force, firstSelection) ?? (ISymbol?)firstSelection ?? force;
+                    Raise(ErrorCode.WRN_HiddenEntrySelected, node, targetId, "hidden",
+                        NodeName(node), entry.Name);
+                }
+                // A hidden entry's constraints are not evaluated.
+                return;
+            }
+
+            // Skip constraint validation for entries not relevant to this force.
+            if (!EntryMatchesForceCategories(target ?? entry, forceCategoryIds))
+                return;
+
+            // The link's own constraints, then the target's: each is evaluated independently.
+            var constraintSources = new List<(IConstraintSymbol Constraint, string DeclaringEntryId)>();
+            foreach (var c in entry.Constraints)
+                constraintSources.Add((c, entry.Id ?? targetId));
+            if (target is not null)
+            {
+                foreach (var c in target.Constraints)
+                    constraintSources.Add((c, targetId));
+            }
+            if (constraintSources.Count == 0) return;
+
+            // Compute effective constraint values (modifiers can change constraint boundaries)
+            var effectiveValues = GetEffectiveConstraintValues(entry, null, force);
+            if (target is not null)
+            {
+                foreach (var (k, v) in GetEffectiveConstraintValues(target, null, force))
+                    effectiveValues.TryAdd(k, v);
+            }
+
+            foreach (var (constraint, declaringEntryId) in constraintSources)
+            {
+                var query = constraint.Query;
+                var constraintId = constraint.Id ?? "";
+                var constraintValue = effectiveValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
+
+                // field=forces on selection entry: BS always counts 0 forces
+                if (query.ValueKind == QueryValueKind.ForceCount)
+                {
+                    CheckConstraint(query, constraintValue, 0, _roster,
+                        declaringEntryId, constraintId, entry.Name, isGroup: false, suffix: "");
+                    continue;
+                }
+
+                // A shared constraint counts every link to the shared entry; any other counts
+                // only what this entry (or link) created.
+                var shared = query.Options.HasFlag(QueryOptions.SharedConstraint);
+                decimal count;
+                if (query.ValueKind == QueryValueKind.SelectionCount)
+                {
+                    count = shared && isLink
+                        ? CountSharedSelectionsInScope(query, targetId, force)
+                        : CountSelectionsInScope(query, countId, force);
+                }
+                else if (query.ValueKind == QueryValueKind.MemberValue)
+                {
+                    count = CountCostInScope(query, countId, force);
+                }
+                else
+                {
+                    continue;
+                }
+
+                var suffix = "";
+                if (query.Options.HasFlag(QueryOptions.ValuePercentage))
+                {
+                    var total = CountTotalSelectionsInScope(query, force);
+                    suffix = $" / {FormatNumber(constraintValue)}% of selections";
+                    constraintValue = total * constraintValue / 100m;
+                    if (query.Options.HasFlag(QueryOptions.ValueRoundUp))
+                        constraintValue = Math.Ceiling(constraintValue);
+                }
+
+                var raisedOn = RootScopeNode(query, entry, force, firstSelection);
+
+                // A constraint counted on a link-reached entry is raised once per node.
+                if (isLink && !_raisedOnce.Add((raisedOn, shared ? targetId : countId, constraintId)))
+                    continue;
+
+                CheckConstraint(query, constraintValue, count, raisedOn,
+                    declaringEntryId, constraintId, entry.Name, isGroup: false, suffix);
+            }
+        }
+
+        /// <summary>
+        /// The node a constraint on a root entry is raised on: the node its scope resolves to.
+        /// </summary>
+        private ISymbol RootScopeNode(
+            IQuerySymbol query,
+            ISelectionEntryContainerSymbol entry,
+            ForceSymbol force,
+            SelectionSymbol? firstSelection)
+        {
+            switch (query.ScopeKind)
+            {
+                case QueryScopeKind.ContainingRoster:
+                    return _roster;
+                case QueryScopeKind.ContainingForce:
+                case QueryScopeKind.PrimaryCatalogue:
+                    return force;
+                case QueryScopeKind.Parent:
+                case QueryScopeKind.PrimaryCategory:
+                    // A root selection's parent is the force's category for its primary category.
+                    // Without one, the first selection of the entry (see the class remarks).
+                    return CategoryNodeFor(entry, force, firstSelection) ?? (ISymbol?)firstSelection ?? force;
+                case QueryScopeKind.ReferencedEntry when query.ScopeSymbol is ICategoryEntrySymbol category:
+                    return CategoryNode(force, (category.ReferencedEntry ?? category).Id) ?? (ISymbol)force;
+                case QueryScopeKind.Self:
+                    return (ISymbol?)firstSelection ?? force;
+                default:
+                    return force;
+            }
+        }
+
+        // ──────────────────────────────────────────────────────────────────
+        //  Selection validation: child entries of a selection
+        // ──────────────────────────────────────────────────────────────────
+
+        private void ValidateSelection(
             SelectionSymbol parent,
             ForceSymbol force,
             HashSet<(string entryId, IConstraintSymbol constraint)> forceScopeChecked)
         {
-            // Count children by entry ID and entry group ID.
-            // For collective children, use per-model counts (divide by parent's number).
-            var parentCount = parent.SelectedCount;
-            var counts = new Dictionary<CountKey, int>();
-            foreach (var child in parent.ChildSelections)
+            if (TryGetSourceEntry(parent) is { } parentEntry)
             {
-                if (child.EntryId is not { } childEntryId) continue;
-                var childCount = child.SelectedCount;
-                // Per-model count for collective entries
-                if (parentCount > 0 && IsChildCollective(child))
+                foreach (var childEntry in ChildEntries(parentEntry))
                 {
-                    childCount /= parentCount;
+                    ValidateChildEntry(childEntry, parent, force, forceScopeChecked);
                 }
-                var entryKey = new CountKey(childEntryId, CountKeyKind.Entry);
-                counts[entryKey] = counts.GetValueOrDefault(entryKey) + childCount;
-                var groupId = child.EntryGroupId;
-                if (groupId is not null)
-                {
-                    var groupKey = new CountKey(groupId, CountKeyKind.Group);
-                    counts[groupKey] = counts.GetValueOrDefault(groupKey) + childCount;
-                }
+                ValidateCollectiveCounts(parent, parentEntry, force);
             }
 
-            // Check constraints on child entries (scope=parent)
             foreach (var child in parent.ChildSelections)
             {
-                if (child.EntryId is not { } childEntryId) continue;
-                if (!TryGetIndexedEntry(childEntryId, out var childEntry))
+                ValidateSelection(child, force, forceScopeChecked);
+            }
+        }
+
+        /// <summary>
+        /// The entries a selection's children can come from: its entry's child entries, and the
+        /// groups among them together with the entries inside those groups.
+        /// </summary>
+        private static IEnumerable<ISelectionEntryContainerSymbol> ChildEntries(ISelectionEntryContainerSymbol entry)
+        {
+            foreach (var child in entry.ChildSelectionEntries)
+            {
+                yield return child;
+                if (child is ISelectionEntryGroupSymbol || (child.ReferencedEntry is ISelectionEntryGroupSymbol))
+                {
+                    var group = (ISelectionEntryContainerSymbol?)(child.ReferencedEntry as ISelectionEntryGroupSymbol) ?? child;
+                    foreach (var nested in ChildEntries(group))
+                        yield return nested;
+                }
+            }
+        }
+
+        private void ValidateChildEntry(
+            ISelectionEntryContainerSymbol childEntry,
+            SelectionSymbol parent,
+            ForceSymbol force,
+            HashSet<(string entryId, IConstraintSymbol constraint)> forceScopeChecked)
+        {
+            var childId = GetTargetEntryId(childEntry);
+            if (childId is null) return;
+
+            var target = childEntry.IsReference ? childEntry.ReferencedEntry as ISelectionEntryContainerSymbol : null;
+            var isGroup = (target ?? childEntry) is ISelectionEntryGroupSymbol;
+            var ownId = childEntry.Id ?? childId;
+
+            // The children of this parent made from the entry (or from the group), with the
+            // count a parent-scoped constraint sees: per model for a collective child.
+            var matching = new List<SelectionSymbol>();
+            decimal perModelCount = 0;
+            var parentCount = parent.SelectedCount;
+            foreach (var child in parent.ChildSelections)
+            {
+                if (!IsFromEntry(child, ownId, isGroup)) continue;
+                matching.Add(child);
+                var childCount = child.SelectedCount;
+                if (parentCount > 0 && IsChildCollective(child))
+                    childCount /= parentCount;
+                perModelCount += childCount;
+            }
+            var context = matching.Count > 0 ? matching[0] : null;
+
+            // A hidden child entry (or group) with selections: raised on the parent.
+            if (matching.Count > 0 && IsEffectivelyHidden(target ?? childEntry, force, context))
+            {
+                Raise(ErrorCode.WRN_HiddenEntrySelected, parent, childId, "hidden",
+                    NodeName(parent), childEntry.Name);
+                if (!isGroup)
+                    return; // A hidden entry's constraints are not evaluated.
+            }
+
+            var constraintSources = new List<(IConstraintSymbol Constraint, string DeclaringEntryId)>();
+            foreach (var c in childEntry.Constraints)
+                constraintSources.Add((c, ownId));
+            if (target is not null)
+            {
+                foreach (var c in target.Constraints)
+                    constraintSources.Add((c, childId));
+            }
+            if (constraintSources.Count == 0) return;
+
+            var effectiveValues = GetEffectiveConstraintValues(childEntry, context, force);
+            if (target is not null)
+            {
+                foreach (var (k, v) in GetEffectiveConstraintValues(target, context, force))
+                    effectiveValues.TryAdd(k, v);
+            }
+
+            foreach (var (constraint, declaringEntryId) in constraintSources)
+            {
+                var query = constraint.Query;
+                var constraintId = constraint.Id ?? "";
+                var constraintValue = effectiveValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
+
+                if (query.ValueKind == QueryValueKind.ForceCount)
+                {
+                    CheckConstraint(query, constraintValue, 0, _roster,
+                        declaringEntryId, constraintId, childEntry.Name, isGroup, suffix: "");
+                    continue;
+                }
+                if (query.ValueKind is not (QueryValueKind.SelectionCount or QueryValueKind.MemberValue))
                     continue;
 
-                var effectiveChildValues = GetEffectiveConstraintValues(childEntry, child, force);
-
-                foreach (var constraint in childEntry.Constraints)
+                switch (query.ScopeKind)
                 {
-                    var query = constraint.Query;
-                    if (query.ValueKind != QueryValueKind.SelectionCount) continue;
-
-                    if (query.ScopeKind == QueryScopeKind.Parent)
+                    case QueryScopeKind.Parent:
                     {
-                        var constraintId = constraint.Id ?? "";
-                        var constraintValue = effectiveChildValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                        var count = counts.GetValueOrDefault(new CountKey(childEntryId, CountKeyKind.Entry));
-                        CheckConstraint(query.Comparison, constraintValue, count,
-                            childEntryId, "selection", parent.EntryId ?? "",
-                            constraintId);
+                        var count = query.ValueKind == QueryValueKind.SelectionCount
+                            ? (query.Options.HasFlag(QueryOptions.IncludeDescendantSelections)
+                                ? CountWithin(parent, ownId, isGroup, descendants: true)
+                                : perModelCount)
+                            : CostWithin(parent, ownId, isGroup, query);
+                        CheckConstraint(query, constraintValue, count, parent,
+                            declaringEntryId, constraintId, childEntry.Name, isGroup, suffix: "");
+                        break;
                     }
-                    else if (query.ScopeKind is QueryScopeKind.ContainingForce or QueryScopeKind.ContainingRoster
-                          && forceScopeChecked.Add((childEntryId, constraint)))
+                    case QueryScopeKind.ContainingForce or QueryScopeKind.ContainingRoster
+                        when forceScopeChecked.Add((ownId, constraint)):
                     {
-                        // Force/roster-scope constraint on a nested entry — evaluate once per force
-                        var constraintId = constraint.Id ?? "";
-                        var constraintValue = effectiveChildValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                        var count = CountSelectionsInScope(query, childEntryId, force);
-                        CheckConstraint(query.Comparison, constraintValue, count,
-                            childEntryId, "selection", childEntryId,
-                            constraintId);
+                        // Force/roster-scope constraint on a nested entry — evaluated once per force
+                        var count = query.ValueKind == QueryValueKind.SelectionCount
+                            ? CountSelectionsInScope(query, ownId, force)
+                            : CountCostInScope(query, ownId, force);
+                        ISymbol raisedOn = query.ScopeKind == QueryScopeKind.ContainingRoster ? _roster : force;
+                        CheckConstraint(query, constraintValue, count, raisedOn,
+                            declaringEntryId, constraintId, childEntry.Name, isGroup, suffix: "");
+                        break;
+                    }
+                    case QueryScopeKind.ReferencedEntry when query.ScopeSymbol is ISelectionEntryContainerSymbol scopeEntry:
+                    {
+                        // Scoped to an ancestor entry: counted in, and raised on, the nearest
+                        // ancestor selection made from that entry.
+                        var scopeId = (scopeEntry.ReferencedEntry ?? scopeEntry).Id;
+                        if (scopeId is null || FindAncestorSelection(parent, scopeId) is not { } ancestor)
+                            break;
+                        var count = query.ValueKind == QueryValueKind.SelectionCount
+                            ? CountWithin(ancestor, ownId, isGroup, descendants: true)
+                            : CostWithin(ancestor, ownId, isGroup, query);
+                        CheckConstraint(query, constraintValue, count, ancestor,
+                            declaringEntryId, constraintId, childEntry.Name, isGroup, suffix: "");
+                        break;
                     }
                 }
             }
+        }
 
-            // Also check entries that are available but have 0 selections (min violations)
-            if (parent.EntryId is { } parentEntryIdForLookup
-                && TryGetIndexedEntry(parentEntryIdForLookup, out var parentEntry))
+        /// <summary>
+        /// BattleScribe's collective bookkeeping: sibling selections of one entry must carry the
+        /// same number of each collective child. Raised on the selection that carries the child
+        /// unevenly, with the reserved rule id <c>collective</c>.
+        /// </summary>
+        /// <remarks>
+        /// Only entries whose children are all collective (or hidden) are checked: an entry with
+        /// a visible non-collective child is instanced — each of its selections is a node of its
+        /// own whose collective children belong to that instance alone (BattleScribe's check
+        /// likewise stops at a non-collective child entry).
+        /// </remarks>
+        private void ValidateCollectiveCounts(
+            SelectionSymbol selection,
+            ISelectionEntryContainerSymbol selectionEntry,
+            ForceSymbol force)
+        {
+            if (selection.EntryId is not { } entryId) return;
+            if (!AreAllChildrenCollectiveOrHidden(selectionEntry)) return;
+
+            var siblings = selection.ContainingSymbol switch
             {
-                foreach (var childEntrySymbol in parentEntry.ChildSelectionEntries)
+                SelectionSymbol parentSelection => parentSelection.ChildSelections,
+                ForceSymbol parentForce => parentForce.ChildSelections,
+                _ => [],
+            };
+
+            foreach (var childEntry in selectionEntry.ChildSelectionEntries)
+            {
+                var resolved = childEntry.ReferencedEntry as ISelectionEntryContainerSymbol ?? childEntry;
+                if (resolved is ISelectionEntryGroupSymbol || !resolved.IsCollective) continue;
+                if (GetTargetEntryId(childEntry) is not { } childId) continue;
+                var ownId = childEntry.Id ?? childId;
+
+                var own = CountWithin(selection, ownId, isGroup: false, descendants: false);
+                if (own == 0) continue;
+
+                decimal total = 0;
+                decimal models = 0;
+                var uneven = false;
+                foreach (var sibling in siblings)
                 {
-                    var childId = GetTargetEntryId(childEntrySymbol);
-                    if (childId is null) continue;
+                    if (!string.Equals(sibling.EntryId, entryId, StringComparison.Ordinal)) continue;
+                    var siblingCount = CountWithin(sibling, ownId, isGroup: false, descendants: false);
+                    total += siblingCount;
+                    models += sibling.SelectedCount;
+                    if (siblingCount != own) uneven = true;
+                }
 
-                    // For groups, count by entryGroupId; for entries, count by entryId
-                    var isGroup = childEntrySymbol is ISelectionEntryGroupSymbol;
-                    var countKey = new CountKey(childId, isGroup ? CountKeyKind.Group : CountKeyKind.Entry);
-
-                    var targetEntry = childEntrySymbol.ReferencedEntry ?? childEntrySymbol;
-                    var effectiveAvailValues = GetEffectiveConstraintValues(targetEntry, null, force);
-                    var currentCount = counts.GetValueOrDefault(countKey);
-
-                    // Hidden child entry validation: if child is hidden but has selections, error
-                    if (!isGroup && currentCount > 0 && IsEffectivelyHidden(targetEntry, force))
-                    {
-                        _diagnostics.Add(ErrorCode.WRN_MaxSelectionCountViolation, Location.None,
-                            "selection", parentEntryIdForLookup, parentEntryIdForLookup, "hidden");
-                    }
-
-                    // Groups with selections still need max constraint evaluation;
-                    // entries with selections are handled by the child-selection loop above.
-                    if (!isGroup && counts.ContainsKey(countKey)) continue;
-
-                    foreach (var constraint in targetEntry.Constraints)
-                    {
-                        var query = constraint.Query;
-                        if (query.ValueKind != QueryValueKind.SelectionCount) continue;
-
-                        if (query.ScopeKind == QueryScopeKind.Parent)
-                        {
-                            var constraintId = constraint.Id ?? "";
-                            var constraintValue = effectiveAvailValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                            CheckConstraint(query.Comparison, constraintValue, currentCount,
-                                childId, "selection", parentEntryIdForLookup,
-                                constraintId);
-                        }
-                        else if (query.ScopeKind is QueryScopeKind.ContainingForce or QueryScopeKind.ContainingRoster
-                              && forceScopeChecked.Add((childId, constraint)))
-                        {
-                            var constraintId = constraint.Id ?? "";
-                            var constraintValue = effectiveAvailValues.GetValueOrDefault(constraintId, query.ReferenceValue ?? 0m);
-                            var count = CountSelectionsInScope(query, childId, force);
-                            CheckConstraint(query.Comparison, constraintValue, count,
-                                childId, "selection", childId,
-                                constraintId);
-                        }
-                    }
+                if (uneven || (models > 0 && total % models != 0))
+                {
+                    Raise(ErrorCode.WRN_CollectiveCountMismatch, selection, childId, "collective",
+                        selection.Name, childEntry.Name);
                 }
             }
+        }
 
-            // Recurse
-            foreach (var child in parent.ChildSelections)
+        private static bool AreAllChildrenCollectiveOrHidden(ISelectionEntryContainerSymbol entry)
+        {
+            foreach (var child in entry.ChildSelectionEntries)
             {
-                ValidateChildConstraints(child, force, forceScopeChecked);
+                var resolved = child.ReferencedEntry as ISelectionEntryContainerSymbol ?? child;
+                if (!resolved.IsCollective && !resolved.IsHidden)
+                    return false;
+                if (resolved is ISelectionEntryGroupSymbol && !AreAllChildrenCollectiveOrHidden(resolved))
+                    return false;
             }
+            return true;
         }
 
         private void ValidateCategoryConstraints(ForceSymbol force)
@@ -562,7 +626,7 @@ internal static class ConstraintEvaluator
                 }
             }
 
-            // Check force entry category link constraints
+            // Check force entry category link constraints, raised on the force's category node.
             if (force.EntryId is not { } forceEntryId) return;
             if (!_forceEntryIndex.TryGetValue(forceEntryId, out var forceEntry))
                 return;
@@ -572,6 +636,7 @@ internal static class ConstraintEvaluator
                 var targetEntry = catLink.ReferencedEntry ?? catLink;
                 var catTargetId = targetEntry.Id;
                 if (catTargetId is null) continue;
+                ISymbol raisedOn = CategoryNode(force, catTargetId) ?? (ISymbol)force;
 
                 foreach (var constraint in catLink.Constraints)
                 {
@@ -584,17 +649,136 @@ internal static class ConstraintEvaluator
                     if (query.Comparison == QueryComparisonType.GreaterThanOrEqual
                         && count < constraintValue - 0.001m && constraintValue > 0)
                     {
-                        _diagnostics.Add(ErrorCode.WRN_MinCategoryCountViolation, Location.None,
-                            "category", catTargetId, catTargetId, constraint.Id ?? "");
+                        Raise(ErrorCode.WRN_MinCategoryCountViolation, raisedOn, catTargetId, constraint.Id ?? "",
+                            NodeName(raisedOn), FormatNumber(constraintValue - count), "of", catLink.Name,
+                            FormatNumber(constraintValue), "");
                     }
                     else if (query.Comparison == QueryComparisonType.LessThanOrEqual
-                        && count > constraintValue + 0.001m)
+                        && constraintValue >= 0 && count > constraintValue + 0.001m)
                     {
-                        _diagnostics.Add(ErrorCode.WRN_MaxCategoryCountViolation, Location.None,
-                            "category", catTargetId, catTargetId, constraint.Id ?? "");
+                        Raise(ErrorCode.WRN_MaxCategoryCountViolation, raisedOn, catTargetId, constraint.Id ?? "",
+                            NodeName(raisedOn), FormatNumber(count - constraintValue), "of", catLink.Name,
+                            FormatNumber(constraintValue), "");
                     }
                 }
             }
+        }
+
+        // ──────────────────────────────────────────────────────────────────
+        //  Roster nodes
+        // ──────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// The force's category node for the entry's (effective) primary category, or null when
+        /// the entry has none or the force has no such category.
+        /// </summary>
+        private CategorySymbol? CategoryNodeFor(
+            ISelectionEntryContainerSymbol entry,
+            ForceSymbol force,
+            SelectionSymbol? selection)
+        {
+            var effective = _effectiveCache.GetEffectiveEntry(entry, selection, force);
+            var primary = effective.PrimaryCategory;
+            if (primary is null && entry.IsReference && entry.ReferencedEntry is ISelectionEntryContainerSymbol target)
+                primary = _effectiveCache.GetEffectiveEntry(target, selection, force).PrimaryCategory;
+            if (primary is null) return null;
+            return CategoryNode(force, (primary.ReferencedEntry ?? primary).Id);
+        }
+
+        private static CategorySymbol? CategoryNode(ForceSymbol force, string? categoryEntryId)
+        {
+            if (categoryEntryId is null) return null;
+            foreach (var cat in force.Categories)
+            {
+                if (cat.SourceEntry is not IErrorSymbol && cat.SourceEntry.Id == categoryEntryId)
+                    return cat;
+            }
+            return null;
+        }
+
+        private SelectionSymbol? FirstSelectionOf(ImmutableArray<SelectionSymbol> selections, string entryId)
+        {
+            foreach (var sel in selections)
+            {
+                if (EntryIdMatches(sel.EntryId, entryId))
+                    return sel;
+            }
+            return null;
+        }
+
+        private SelectionSymbol? FindAncestorSelection(SelectionSymbol from, string entryId)
+        {
+            for (ISymbol? sym = from; sym is not null; sym = sym.ContainingSymbol)
+            {
+                if (sym is SelectionSymbol sel && EntryIdMatches(sel.EntryId, entryId))
+                    return sel;
+                if (sym is ForceSymbol)
+                    break;
+            }
+            return null;
+        }
+
+        private static ISelectionEntryContainerSymbol? TryGetSourceEntry(SelectionSymbol selection)
+        {
+            try
+            {
+                return selection.SourceEntry is IErrorSymbol ? null : selection.SourceEntry;
+            }
+            catch (InvalidCastException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Whether a selection was made from the entry (or link) with the given own id, or from
+        /// inside the group with that id.
+        /// </summary>
+        private bool IsFromEntry(SelectionSymbol selection, string ownId, bool isGroup)
+        {
+            if (isGroup)
+            {
+                return selection.EntryGroupId is { } groupId && LastSegment(groupId) == ownId;
+            }
+            return EntryIdMatches(selection.EntryId, ownId);
+        }
+
+        private decimal CountWithin(SelectionSymbol container, string ownId, bool isGroup, bool descendants)
+        {
+            decimal count = 0;
+            var selections = descendants ? FlattenSelections(container.ChildSelections) : container.ChildSelections;
+            foreach (var sel in selections)
+            {
+                if (IsFromEntry(sel, ownId, isGroup))
+                    count += sel.SelectedCount;
+            }
+            return count;
+        }
+
+        private decimal CostWithin(SelectionSymbol container, string ownId, bool isGroup, IQuerySymbol query)
+        {
+            var costTypeId = query.ValueTypeSymbol?.Id;
+            if (costTypeId is null) return 0m;
+            var selections = query.Options.HasFlag(QueryOptions.IncludeDescendantSelections)
+                ? FlattenSelections(container.ChildSelections)
+                : container.ChildSelections;
+            decimal sum = 0;
+            foreach (var sel in selections)
+            {
+                if (!IsFromEntry(sel, ownId, isGroup)) continue;
+                foreach (var cost in sel.Costs)
+                {
+                    if (GetCostTypeId(cost) == costTypeId)
+                        sum += cost.Value;
+                }
+            }
+            return sum;
+        }
+
+        private static string LastSegment(string path)
+        {
+            var index = path.LastIndexOf("::", StringComparison.Ordinal);
+            return index < 0 ? path : path[(index + 2)..];
         }
 
         // ──────────────────────────────────────────────────────────────────
@@ -603,19 +787,8 @@ internal static class ConstraintEvaluator
 
         private decimal CountSelectionsInScope(IQuerySymbol query, string targetId, ForceSymbol force)
         {
-            bool descSel = query.Options.HasFlag(QueryOptions.IncludeDescendantSelections);
-            bool descForce = query.Options.HasFlag(QueryOptions.IncludeDescendantForces);
-            var selections = query.ScopeKind switch
-            {
-                QueryScopeKind.Parent or QueryScopeKind.ContainingForce =>
-                    GetForceSelections(force, descSel, descForce),
-                QueryScopeKind.ContainingRoster =>
-                    GetRosterSelections(descSel, descForce),
-                _ => GetForceSelections(force, descSel, descForce),
-            };
-
             decimal count = 0;
-            foreach (var sel in selections)
+            foreach (var sel in SelectionsInScope(query, force))
             {
                 if (EntryIdMatches(sel.EntryId, targetId))
                     count += sel.SelectedCount;
@@ -637,19 +810,8 @@ internal static class ConstraintEvaluator
                     matchIds.Add(lid);
             }
 
-            bool descSel = query.Options.HasFlag(QueryOptions.IncludeDescendantSelections);
-            bool descForce = query.Options.HasFlag(QueryOptions.IncludeDescendantForces);
-            var selections = query.ScopeKind switch
-            {
-                QueryScopeKind.Parent or QueryScopeKind.ContainingForce =>
-                    GetForceSelections(force, descSel, descForce),
-                QueryScopeKind.ContainingRoster =>
-                    GetRosterSelections(descSel, descForce),
-                _ => GetForceSelections(force, descSel, descForce),
-            };
-
             decimal count = 0;
-            foreach (var sel in selections)
+            foreach (var sel in SelectionsInScope(query, force))
             {
                 if (EntryIdMatchesAny(sel.EntryId, matchIds))
                     count += sel.SelectedCount;
@@ -659,22 +821,11 @@ internal static class ConstraintEvaluator
 
         private decimal CountCostInScope(IQuerySymbol query, string targetId, ForceSymbol force)
         {
-            bool descSel = query.Options.HasFlag(QueryOptions.IncludeDescendantSelections);
-            bool descForce = query.Options.HasFlag(QueryOptions.IncludeDescendantForces);
             var costTypeId = query.ValueTypeSymbol?.Id;
             if (costTypeId is null) return 0m;
 
-            var selections = query.ScopeKind switch
-            {
-                QueryScopeKind.Parent or QueryScopeKind.ContainingForce =>
-                    GetForceSelections(force, descSel, descForce),
-                QueryScopeKind.ContainingRoster =>
-                    GetRosterSelections(descSel, descForce),
-                _ => GetForceSelections(force, descSel, descForce),
-            };
-
             decimal sum = 0;
-            foreach (var sel in selections)
+            foreach (var sel in SelectionsInScope(query, force))
             {
                 if (!EntryIdMatches(sel.EntryId, targetId)) continue;
                 // Use Symbol-layer Costs for consistency with AggregateCostsRecursive.
@@ -689,35 +840,25 @@ internal static class ConstraintEvaluator
 
         private decimal CountTotalSelectionsInScope(IQuerySymbol query, ForceSymbol force)
         {
-            bool descSel = query.Options.HasFlag(QueryOptions.IncludeDescendantSelections);
-            bool descForce = query.Options.HasFlag(QueryOptions.IncludeDescendantForces);
-            var selections = query.ScopeKind switch
-            {
-                QueryScopeKind.Parent or QueryScopeKind.ContainingForce =>
-                    GetForceSelections(force, descSel, descForce),
-                QueryScopeKind.ContainingRoster =>
-                    GetRosterSelections(descSel, descForce),
-                _ => GetForceSelections(force, descSel, descForce),
-            };
-
             decimal count = 0;
-            foreach (var sel in selections)
+            foreach (var sel in SelectionsInScope(query, force))
                 count += sel.SelectedCount;
             return count;
         }
 
-        private static IEnumerable<SelectionSymbol> TopLevelSelections(ForceSymbol force) => force.ChildSelections;
-
-        private IEnumerable<SelectionSymbol> AllTopLevelSelections() =>
-            _roster.Forces.SelectMany(f => f.ChildSelections);
-
-        private IEnumerable<SelectionSymbol> AllSelectionsFlattened() =>
-            _roster.Forces.SelectMany(f => FlattenSelections(f.ChildSelections));
+        private IEnumerable<SelectionSymbol> SelectionsInScope(IQuerySymbol query, ForceSymbol force)
+        {
+            bool descSel = query.Options.HasFlag(QueryOptions.IncludeDescendantSelections);
+            bool descForce = query.Options.HasFlag(QueryOptions.IncludeDescendantForces);
+            return query.ScopeKind == QueryScopeKind.ContainingRoster
+                ? GetRosterSelections(descSel, descForce)
+                : GetForceSelections(force, descSel, descForce);
+        }
 
         private static IEnumerable<SelectionSymbol> GetForceSelections(
             ForceSymbol force, bool descSel, bool descForce)
         {
-            var top = descSel ? FlattenSelections(force.ChildSelections) : TopLevelSelections(force);
+            var top = descSel ? FlattenSelections(force.ChildSelections) : force.ChildSelections;
             foreach (var sel in top)
                 yield return sel;
             if (descForce)
@@ -739,7 +880,7 @@ internal static class ConstraintEvaluator
             }
         }
 
-        private static int CountSelectionsInForce(string entryId, ForceSymbol force)
+        private int CountSelectionsInForce(string entryId, ForceSymbol force)
         {
             int count = 0;
             foreach (var sel in FlattenSelections(force.ChildSelections))
@@ -750,7 +891,7 @@ internal static class ConstraintEvaluator
             return count;
         }
 
-        private bool IsEffectivelyHidden(ISelectionEntryContainerSymbol entry, ForceSymbol force)
+        private bool IsEffectivelyHidden(ISelectionEntryContainerSymbol entry, ForceSymbol force, ISelectionSymbol? selection = null)
         {
             // Fast path: if entry has no effects (modifiers), just use the declaration value.
             // This avoids the full effective entry evaluation (name, costs, constraints, etc.)
@@ -759,7 +900,7 @@ internal static class ConstraintEvaluator
                 return entry.IsHidden;
 
             // Slow path: evaluate modifiers that can change hidden state
-            return _effectiveCache.Evaluator.GetEffectiveHidden(entry, selection: null, force);
+            return _effectiveCache.Evaluator.GetEffectiveHidden(entry, selection, force);
         }
 
         private static IEnumerable<SelectionSymbol> FlattenSelections(ImmutableArray<SelectionSymbol> selections)
@@ -809,70 +950,74 @@ internal static class ConstraintEvaluator
         }
 
         // ──────────────────────────────────────────────────────────────────
-        //  Owner determination
-        // ──────────────────────────────────────────────────────────────────
-
-        private static (string ownerType, string? ownerEntryId) GetOwnerForConstraint(
-            QueryComparisonType comparison,
-            QueryScopeKind scopeKind,
-            ISelectionEntryContainerSymbol entry,
-            string entryId)
-        {
-            bool isMin = comparison == QueryComparisonType.GreaterThanOrEqual;
-
-            // scope=force + min → force owner
-            if (scopeKind == QueryScopeKind.ContainingForce && isMin)
-                return ("force", null);
-
-            // min constraints with category links → category owner
-            if (isMin)
-            {
-                var cats = entry.Categories;
-                if (cats.IsEmpty && entry.ReferencedEntry is { } referenced)
-                    cats = referenced.Categories;
-
-                if (!cats.IsEmpty)
-                {
-                    var primary = cats.FirstOrDefault(c => c.IsPrimaryCategory);
-                    var catEntry = primary?.ReferencedEntry ?? primary;
-                    if (catEntry is not null)
-                        return ("category", catEntry.Id);
-                    var firstCat = cats[0].ReferencedEntry ?? cats[0];
-                    return ("category", firstCat.Id);
-                }
-            }
-
-            // All other → selection owner
-            return ("selection", entryId);
-        }
-
-        // ──────────────────────────────────────────────────────────────────
-        //  Constraint checking
+        //  Constraint checking and raising
         // ──────────────────────────────────────────────────────────────────
 
         private void CheckConstraint(
-            QueryComparisonType comparison,
-            decimal constraintValue,
-            decimal count,
+            IQuerySymbol query,
+            decimal limit,
+            decimal actual,
+            ISymbol raisedOn,
             string entryId,
-            string ownerType,
-            string? ownerEntryId,
-            string constraintId)
+            string constraintId,
+            string? entryName,
+            bool isGroup,
+            string suffix)
         {
-            bool isMin = comparison == QueryComparisonType.GreaterThanOrEqual;
-            bool isMax = comparison == QueryComparisonType.LessThanOrEqual;
+            var isMin = query.Comparison == QueryComparisonType.GreaterThanOrEqual;
+            var isMax = query.Comparison == QueryComparisonType.LessThanOrEqual;
 
-            if (isMin && count < constraintValue - 0.001m)
+            decimal difference;
+            if (isMin && actual < limit - 0.001m)
             {
-                _diagnostics.Add(ErrorCode.WRN_MinSelectionCountViolation, Location.None,
-                    ownerType, ownerEntryId ?? "", entryId, constraintId);
+                difference = limit - actual;
             }
-            else if (isMax && constraintValue >= 0 && count > constraintValue + 0.001m)
+            else if (isMax && limit >= 0 && actual > limit + 0.001m)
             {
-                _diagnostics.Add(ErrorCode.WRN_MaxSelectionCountViolation, Location.None,
-                    ownerType, ownerEntryId ?? "", entryId, constraintId);
+                difference = actual - limit;
+            }
+            else
+            {
+                return;
+            }
+
+            var preposition = isGroup ? "from" : "of";
+            var node = NodeName(raisedOn);
+            switch (query.ValueKind)
+            {
+                case QueryValueKind.MemberValue:
+                    var costName = query.ValueTypeSymbol?.Name ?? "";
+                    Raise(isMin ? ErrorCode.WRN_MinCostViolation : ErrorCode.WRN_MaxCostViolation,
+                        raisedOn, entryId, constraintId,
+                        node, FormatNumber(difference), preposition, entryName ?? "", FormatNumber(limit), suffix, costName);
+                    break;
+                case QueryValueKind.ForceCount:
+                    Raise(isMin ? ErrorCode.WRN_MinForceCountViolation : ErrorCode.WRN_MaxForceCountViolation,
+                        raisedOn, entryId, constraintId,
+                        node, FormatNumber(difference), preposition, entryName ?? "", FormatNumber(limit), suffix);
+                    break;
+                default:
+                    Raise(isMin ? ErrorCode.WRN_MinSelectionCountViolation : ErrorCode.WRN_MaxSelectionCountViolation,
+                        raisedOn, entryId, constraintId,
+                        node, FormatNumber(difference), preposition, entryName ?? "", FormatNumber(limit), suffix);
+                    break;
             }
         }
+
+        private void Raise(ErrorCode code, ISymbol raisedOn, string ruleEntryId, string ruleId, params object[] args)
+        {
+            var info = new RosterValidationDiagnosticInfo(code, raisedOn, ruleEntryId, ruleId, args);
+            _diagnostics.Add(info, Location.None);
+        }
+
+        private static string NodeName(ISymbol node) => node switch
+        {
+            SelectionSymbol { SelectedCount: > 1 } sel => $"{sel.SelectedCount.ToString(CultureInfo.InvariantCulture)}x {sel.Name}",
+            _ => node.Name,
+        };
+
+        private static string FormatNumber(decimal value) =>
+            value.ToString("0.####", CultureInfo.InvariantCulture);
 
         // ──────────────────────────────────────────────────────────────────
         //  Index building
@@ -882,7 +1027,7 @@ internal static class ConstraintEvaluator
         {
             var gs = _compilation.GlobalNamespace.RootCatalogue;
             IndexCatalogue(gs);
-            foreach (var force in _roster.Forces)
+            foreach (var force in AllForces(_roster.Forces))
             {
                 IndexCatalogue(force.CatalogueReference.Catalogue);
             }
@@ -904,31 +1049,19 @@ internal static class ConstraintEvaluator
         private void IndexEntry(ISelectionEntryContainerSymbol entry)
         {
             var targetId = GetTargetEntryId(entry);
-            if (targetId is not null)
-                _entryIndex.TryAdd(targetId, entry);
 
-            // Also index by link ID if different
-            if (entry.Id != targetId && entry.Id is not null)
+            // Track link → shared entry mapping for shared constraint counting
+            if (entry.Id != targetId && entry.Id is not null && targetId is not null)
             {
-                _entryIndex.TryAdd(entry.Id, entry);
-                // Track link → shared entry mapping for shared constraint counting
-                if (targetId is not null)
+                if (!_sharedEntryLinkIds.TryGetValue(targetId, out var linkIds))
                 {
-                    if (!_sharedEntryLinkIds.TryGetValue(targetId, out var linkIds))
-                    {
-                        linkIds = new HashSet<string>(StringComparer.Ordinal);
-                        _sharedEntryLinkIds[targetId] = linkIds;
-                    }
-                    linkIds.Add(entry.Id);
+                    linkIds = new HashSet<string>(StringComparer.Ordinal);
+                    _sharedEntryLinkIds[targetId] = linkIds;
                 }
-            }
-
-            // Index category entries
-            foreach (var cat in entry.Categories)
-            {
-                var catTarget = cat.ReferencedEntry ?? cat;
-                if (catTarget.Id is not null)
-                    _categoryIndex.TryAdd(catTarget.Id, catTarget);
+                linkIds.Add(entry.Id);
+                _linkTargets.TryAdd(entry.Id, targetId);
+                if (entry.ReferencedEntry is ISelectionEntryGroupSymbol)
+                    _groupLinkIds.Add(entry.Id);
             }
 
             // Recurse into children
@@ -953,34 +1086,6 @@ internal static class ConstraintEvaluator
             }
         }
 
-        private static IEnumerable<ISelectionEntryContainerSymbol> GetAllEntries(ICatalogueSymbol catalogue)
-        {
-            foreach (var entry in catalogue.RootContainerEntries)
-            {
-                if (entry is not ISelectionEntryContainerSymbol selEntry) continue;
-                yield return selEntry;
-                foreach (var child in GetDescendantEntries(selEntry))
-                    yield return child;
-            }
-            foreach (var entry in catalogue.SharedSelectionEntryContainers)
-            {
-                yield return entry;
-                foreach (var child in GetDescendantEntries(entry))
-                    yield return child;
-            }
-        }
-
-        private static IEnumerable<ISelectionEntryContainerSymbol> GetDescendantEntries(
-            ISelectionEntryContainerSymbol entry)
-        {
-            foreach (var child in entry.ChildSelectionEntries)
-            {
-                yield return child;
-                foreach (var desc in GetDescendantEntries(child))
-                    yield return desc;
-            }
-        }
-
         // ──────────────────────────────────────────────────────────────────
         //  Cost type ID resolution
         // ──────────────────────────────────────────────────────────────────
@@ -998,66 +1103,60 @@ internal static class ConstraintEvaluator
         // ──────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Checks if a selection's entryId (which may be a "::" path like "link-1::shared-unit")
-        /// matches the given <paramref name="targetId"/> (a single segment).
+        /// Whether a selection was made from the entry (or entry link) <paramref name="id"/>.
+        /// A selection's entry id is a <c>::</c> path of the links it was reached through,
+        /// ending with the id of the entry it was made from (<c>root-link::link::entry</c>), so
+        /// the entry's id is the last segment and a link to that entry the one before it. Paths
+        /// of descendant selections pass through their ancestors' links, which therefore do not
+        /// match. A link to a group matches every selection reached through it.
         /// </summary>
-        private static bool EntryIdMatches([NotNullWhen(true)] string? selectionEntryId, string targetId)
+        private bool EntryIdMatches([NotNullWhen(true)] string? selectionEntryId, string id)
         {
             if (selectionEntryId is null) return false;
-            if (selectionEntryId == targetId)
+            if (selectionEntryId == id)
                 return true;
-            // Check if any segment of the :: path matches
             var span = selectionEntryId.AsSpan();
+            var lastSep = span.LastIndexOf("::", StringComparison.Ordinal);
+            if (lastSep < 0)
+                return false;
+            var last = span[(lastSep + 2)..];
+            if (last.SequenceEqual(id.AsSpan()))
+                return true;
+            if (_groupLinkIds.Contains(id))
+                return ContainsSegment(span, id);
+            if (!_linkTargets.TryGetValue(id, out var linkTarget) || !last.SequenceEqual(linkTarget.AsSpan()))
+                return false;
+            var head = span[..lastSep];
+            var prevSep = head.LastIndexOf("::", StringComparison.Ordinal);
+            var previous = prevSep < 0 ? head : head[(prevSep + 2)..];
+            return previous.SequenceEqual(id.AsSpan());
+        }
+
+        private static bool ContainsSegment(ReadOnlySpan<char> path, string id)
+        {
             while (true)
             {
-                var sepIndex = span.IndexOf("::", StringComparison.Ordinal);
+                var sepIndex = path.IndexOf("::", StringComparison.Ordinal);
                 if (sepIndex < 0)
-                    return span.SequenceEqual(targetId.AsSpan());
-                if (span[..sepIndex].SequenceEqual(targetId.AsSpan()))
+                    return path.SequenceEqual(id.AsSpan());
+                if (path[..sepIndex].SequenceEqual(id.AsSpan()))
                     return true;
-                span = span[(sepIndex + 2)..];
+                path = path[(sepIndex + 2)..];
             }
         }
 
         /// <summary>
-        /// Checks if a selection's entryId (which may be a "::" path) contains any ID in the set.
+        /// Whether a selection was made from any of the entries (or entry links) in <paramref name="ids"/>.
         /// </summary>
-        private static bool EntryIdMatchesAny([NotNullWhen(true)] string? selectionEntryId, HashSet<string> ids)
+        private bool EntryIdMatchesAny([NotNullWhen(true)] string? selectionEntryId, HashSet<string> ids)
         {
             if (selectionEntryId is null) return false;
-            if (ids.Contains(selectionEntryId))
-                return true;
-            // Check if any segment of the :: path is in the set
-            var span = selectionEntryId.AsSpan();
-            while (true)
+            foreach (var id in ids)
             {
-                var sepIndex = span.IndexOf("::", StringComparison.Ordinal);
-                if (sepIndex < 0)
-                    return ids.Contains(span.ToString());
-                if (ids.Contains(span[..sepIndex].ToString()))
+                if (EntryIdMatches(selectionEntryId, id))
                     return true;
-                span = span[(sepIndex + 2)..];
             }
-        }
-
-        /// <summary>
-        /// Looks up an entry in the index by any segment of a "::" path.
-        /// </summary>
-        private bool TryGetIndexedEntry(string entryId, [NotNullWhen(true)] out ISelectionEntryContainerSymbol? result)
-        {
-            if (_entryIndex.TryGetValue(entryId, out result))
-                return true;
-            // Try each segment of the :: path
-            var span = entryId.AsSpan();
-            while (true)
-            {
-                var sepIndex = span.IndexOf("::", StringComparison.Ordinal);
-                if (sepIndex < 0)
-                    return _entryIndex.TryGetValue(span.ToString(), out result);
-                if (_entryIndex.TryGetValue(span[..sepIndex].ToString(), out result))
-                    return true;
-                span = span[(sepIndex + 2)..];
-            }
+            return false;
         }
 
         /// <summary>
