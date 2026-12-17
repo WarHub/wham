@@ -295,4 +295,147 @@ public class WhamRosterEngineTests
         Assert.NotNull(resourceEntry.Type);
         Assert.Equal("pts", resourceEntry.Type!.Id);
     }
+
+    [Fact]
+    public void SetCustomization_CategoryTakesCustomNameAndNotes()
+    {
+        var (gs, cats) = CreateLinkedCategorySetup(categoryInCatalogue: false);
+        var compilation = ProtocolConverter.CreateCompilation(gs, cats);
+        var engine = new WhamRosterEngine();
+        var state = engine.CreateRoster(compilation);
+        var added = engine.AddForceById(state, FindForceEntry(compilation, "fe-1"), FindCatalogue(compilation, "cat-1"));
+
+        state = engine.SetCustomizationById(
+            added.State, added.ForceId!, selectionId: null, categoryEntryId: "cat-troops",
+            customName: "Line Troops", customNotes: "Deploy first");
+
+        var category = state.RosterSymbol!.Forces[0].Categories.Single(c => c.SourceEntry.Id == "cat-troops");
+        Assert.Equal("Troops", category.Name);
+        Assert.Equal("Line Troops", category.CustomName);
+        Assert.Equal("Deploy first", category.CustomNotes);
+    }
+
+    [Fact]
+    public void AddForce_ResolvesGameSystemCategoryLinkToCatalogueCategory()
+    {
+        // The game system's force entry links a category that only the catalogue defines.
+        using var engine = CreateEngine();
+        var (gs, cats) = CreateLinkedCategorySetup(categoryInCatalogue: true);
+        engine.Setup(gs, cats);
+        engine.AddForce("fe-1", "cat-1");
+        var force = engine.GetRosterState().Forces[0];
+        Assert.Contains(force.Categories!, c => c.EntryId == "cat-troops" && c.Name == "Troops");
+        // The force's categories admit the catalogue's Troops entries, so a min auto-selects one.
+        Assert.Contains(force.Selections, s => s.Name == "Mandatory Troops");
+    }
+
+    [Fact]
+    public void Costs_IncludeChildForces_AndStayTrackedWithoutForces()
+    {
+        var gs = new ProtocolGameSystem
+        {
+            Id = "test-gs",
+            Name = "Test GS",
+            CostTypes = [new ProtocolCostType { Id = "pts", Name = "pts" }],
+            ForceEntries =
+            [
+                new ProtocolForceEntry
+                {
+                    Id = "fe-army",
+                    Name = "Army",
+                    ForceEntries = [new ProtocolForceEntry { Id = "fe-aux", Name = "Auxiliary" }],
+                },
+            ],
+        };
+        var cat = new ProtocolCatalogue
+        {
+            Id = "cat-1",
+            Name = "Cat",
+            GameSystemId = "test-gs",
+            SelectionEntries =
+            [
+                new ProtocolSelectionEntry
+                {
+                    Id = "se-squad",
+                    Name = "Squad",
+                    Type = "unit",
+                    Costs = [new ProtocolCostValue { Name = "pts", TypeId = "pts", Value = 10 }],
+                },
+            ],
+        };
+
+        using var engine = CreateEngine();
+        engine.Setup(gs, [cat]);
+        var army = engine.AddForce("fe-army", "cat-1").ForceId!;
+        var aux = engine.AddChildForce(army, "fe-aux", "cat-1").ForceId!;
+        engine.SelectEntry(aux, "se-squad");
+        Assert.Equal(10, engine.GetRosterState().Costs.Single(c => c.TypeId == "pts").Value);
+
+        engine.RemoveForce(army);
+        var state = engine.GetRosterState();
+        Assert.Empty(state.Forces);
+        Assert.Equal(0, state.Costs.Single(c => c.TypeId == "pts").Value);
+    }
+
+    /// <summary>
+    /// A game system force entry linking <c>cat-troops</c>, which the game system or, when
+    /// <paramref name="categoryInCatalogue"/>, only the catalogue defines; the catalogue has a
+    /// Troops unit with a min of one in its force.
+    /// </summary>
+    private static (ProtocolGameSystem gs, ProtocolCatalogue[] cats) CreateLinkedCategorySetup(bool categoryInCatalogue)
+    {
+        List<ProtocolCategoryEntry> troops = [new ProtocolCategoryEntry { Id = "cat-troops", Name = "Troops" }];
+        var gs = new ProtocolGameSystem
+        {
+            Id = "test-gs",
+            Name = "Test GS",
+            CategoryEntries = categoryInCatalogue ? null : troops,
+            ForceEntries =
+            [
+                new ProtocolForceEntry
+                {
+                    Id = "fe-1",
+                    Name = "Detachment",
+                    CategoryLinks = [new ProtocolCategoryLink { Id = "cl-fe-troops", TargetId = "cat-troops" }],
+                },
+            ],
+        };
+        var cat = new ProtocolCatalogue
+        {
+            Id = "cat-1",
+            Name = "Cat",
+            GameSystemId = "test-gs",
+            CategoryEntries = categoryInCatalogue ? troops : null,
+            SelectionEntries =
+            [
+                new ProtocolSelectionEntry
+                {
+                    Id = "se-troops",
+                    Name = "Mandatory Troops",
+                    Type = "unit",
+                    CategoryLinks =
+                    [
+                        new ProtocolCategoryLink { Id = "cl-se-troops", TargetId = "cat-troops", Primary = true },
+                    ],
+                    Constraints =
+                    [
+                        new ProtocolConstraint
+                        {
+                            Id = "con-min", Type = "min", Value = 1, Field = "selections", Scope = "force",
+                        },
+                    ],
+                },
+            ],
+        };
+        return (gs, [cat]);
+    }
+
+    private static ICatalogueSymbol FindCatalogue(Concrete.WhamCompilation compilation, string id)
+        => compilation.GlobalNamespace.Catalogues.Single(c => c.Id == id);
+
+    private static IForceEntrySymbol FindForceEntry(Concrete.WhamCompilation compilation, string id)
+        => compilation.GlobalNamespace.Catalogues
+            .SelectMany(c => c.RootContainerEntries)
+            .OfType<IForceEntrySymbol>()
+            .Single(fe => fe.Id == id);
 }

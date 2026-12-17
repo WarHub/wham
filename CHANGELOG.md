@@ -16,6 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   11.0.x), and the Roslyn packages move to 5.12.0, the compiler of that SDK.
   ([#357])
 
+### Fixed
+
+- `SetCustomizationById` sets a custom name on a category, as BattleScribe
+  does, instead of throwing `ArgumentException`; the roster model and symbols
+  already carried it.
+- A force whose game system force entry links a category that only the force's
+  catalogue defines gets that category. The link was resolved in the game
+  system alone, so the force had no node for it and the root entries in it were
+  not auto-selected; it now falls back to the catalogue the force is created
+  with.
+- Roster costs count the selections of child forces. Both the roster's `costs`
+  (`WithUpdatedCostTotals`) and the spec adapter's roster totals stopped at the
+  top-level forces. The adapter also tracks the cost types the loaded
+  catalogues use rather than those of the forces present, so a roster whose
+  forces were all removed still reports them, at zero.
+
 ## [0.15.0] - 2026-12-16
 
 ### Added
