@@ -63,6 +63,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ticked) leaves it as it is instead of raising it past the max. These are the
   `boundary-count-*` and `boundary-select-child-past-max` specs of
   battlescribe-spec 7cbfae6. ([#359])
+- `SetCustomizationById` sets a custom name on a category, as BattleScribe
+  does, instead of throwing `ArgumentException`; the roster model and symbols
+  already carried it. ([#360])
+- A force whose game system force entry links a category that only the force's
+  catalogue defines gets that category. The link was resolved in the game
+  system alone, so the force had no node for it and the root entries in it were
+  not auto-selected; it now falls back to the catalogue the force is created
+  with. ([#360])
+- Roster costs count the selections of child forces. Both the roster's `costs`
+  (`WithUpdatedCostTotals`) and the spec adapter's roster totals stopped at the
+  top-level forces. The adapter also tracks the cost types the loaded
+  catalogues use rather than those of the forces present, so a roster whose
+  forces were all removed still reports them, at zero. ([#360])
 - **Validation errors name the roster node they are raised on**, as
   BattleScribe places them: a root entry's constraint on the category node of
   its primary category (the entry's first selection when it has none), a child
@@ -85,19 +98,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "is over the pts limit by"). The spec adapter also reports a force
   category's custom name. Turns 39 battlescribe-spec roster specs green.
   ([#362])
-- `SetCustomizationById` sets a custom name on a category, as BattleScribe
-  does, instead of throwing `ArgumentException`; the roster model and symbols
-  already carried it. ([#360])
-- A force whose game system force entry links a category that only the force's
-  catalogue defines gets that category. The link was resolved in the game
-  system alone, so the force had no node for it and the root entries in it were
-  not auto-selected; it now falls back to the catalogue the force is created
-  with. ([#360])
-- Roster costs count the selections of child forces. Both the roster's `costs`
-  (`WithUpdatedCostTotals`) and the spec adapter's roster totals stopped at the
-  top-level forces. The adapter also tracks the cost types the loaded
-  catalogues use rather than those of the forces present, so a roster whose
-  forces were all removed still reports them, at zero. ([#360])
 - **An exported roster records what BattleScribe records.** `ExportRosterXml`
   wrote each selection's stored costs, which are its entry's costs before
   modifiers, so a cost a modifier changed was saved at its base value, and the
