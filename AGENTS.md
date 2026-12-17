@@ -151,9 +151,12 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
 
 ## Conformance testing
 
-- Specs in `lib/battlescribe-spec/specs/roster/{category}/{id}.yaml`; the gamedata
-  specs under `specs/gamedata/` are discovered too and reported as skipped (they do
-  not parse as roster specs)
+- Specs in `lib/battlescribe-spec/specs/roster/{category}/{id}.yaml`, read from disk: the
+  test project copies the submodule's `specs/` folder next to the test assembly, so an
+  `expectedFile` step finds its snapshot beside the spec. wham's own snapshot is the
+  `{id}.{stepId}.wham.ros` override; without one the spec is held to the NewRecruit base.
+  The gamedata specs under `specs/gamedata/` are listed too and reported as skipped
+  (wham's adapter runs roster specs only)
 - Engine name: **"wham"** (registered in `ConformanceTests.cs`)
 - Per-engine overrides: specs can have `engines.wham:` section for wham-specific expectations
 - Error format: `on: '<kind> ${{ steps.<step>.<output> }}', from: 'entryId/constraintId'`.
