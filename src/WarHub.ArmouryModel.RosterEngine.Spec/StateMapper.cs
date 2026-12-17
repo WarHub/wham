@@ -270,6 +270,7 @@ internal sealed class StateMapper
                 Primary: cat.IsPrimaryCategory,
                 PublicationId: cat.PublicationReference?.PublicationId,
                 Page: cat.Page,
+                CustomName: cat.CustomName,
                 CustomNotes: cat.CustomNotes));
         }
         return categories;
@@ -408,22 +409,29 @@ internal sealed class StateMapper
         var result = new List<ValidationErrorState>(diagnostics.Length);
         foreach (var diagnostic in diagnostics)
         {
-            if (diagnostic is WhamDiagnostic whamDiag && whamDiag.DiagnosticInfo is WhamDiagnosticInfo info)
+            if (diagnostic is not WhamDiagnostic { DiagnosticInfo: RosterValidationDiagnosticInfo info })
             {
-                var args = info.Args;
-                var ownerType = args.Length > 0 ? args[0] as string : null;
-                var ownerEntryId = args.Length > 1 ? args[1] as string : null;
-                if (ownerEntryId is "") ownerEntryId = null;
-                var entryId = args.Length > 2 ? args[2] as string : null;
-                var constraintId = args.Length > 3 ? args[3] as string : null;
-                if (constraintId is "") constraintId = null;
-                result.Add(new ValidationErrorState(
-                    Message: diagnostic.GetMessage(CultureInfo.InvariantCulture),
-                    RaisedOnType: ownerType,
-                    RaisedOnEntryId: ownerEntryId,
-                    EntryId: entryId,
-                    ConstraintId: constraintId));
+                continue;
             }
+
+            // The node the engine raised the error on, as the engine reported it: its kind, its
+            // runtime node id and its catalogue entry id.
+            var (raisedOnType, raisedOnId, raisedOnEntryId) = info.RaisedOn switch
+            {
+                IRosterSymbol roster => ("roster", roster.Id, (string?)null),
+                IForceSymbol force => ("force", force.Id, force.SourceEntry.Id),
+                ICategorySymbol category => ("category", category.Id, category.SourceEntry.Id),
+                ISelectionSymbol selection => ("selection", selection.Id, selection.SourceEntryPath.SourceEntries.LastOrDefault()?.Id),
+                var other => throw new InvalidOperationException(
+                    $"A validation error was raised on a {other.Kind} symbol, which is not a roster node."),
+            };
+            result.Add(new ValidationErrorState(
+                Message: diagnostic.GetMessage(CultureInfo.InvariantCulture),
+                EntryId: info.RuleEntryId,
+                ConstraintId: info.RuleId is "" ? null : info.RuleId,
+                RaisedOnType: raisedOnType,
+                RaisedOnId: raisedOnId,
+                RaisedOnEntryId: raisedOnEntryId));
         }
         return result;
     }

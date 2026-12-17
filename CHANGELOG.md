@@ -31,6 +31,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   11.0.x), and the Roslyn packages move to 5.12.0, the compiler of that SDK.
   ([#357])
 
+### Fixed
+
+- **Validation errors name the roster node they are raised on**, as
+  BattleScribe places them: a root entry's constraint on the category node of
+  its primary category (the entry's first selection when it has none), a child
+  entry's on its parent selection, force- and roster-scoped ones on the force
+  or the roster, category constraints on the force's category node. The new
+  internal `RosterValidationDiagnosticInfo` carries the raising symbol and the
+  rule identity (`entryId/constraintId`, or the reserved `hidden`,
+  `collective` and cost-limit ids), and the spec adapter reports it in
+  `ValidationErrorState`. Along the way the evaluator follows BattleScribe
+  more closely: nested forces are validated and counted toward cost limits; a
+  link's own constraints and its target's are checked separately; a hidden
+  entry with selections raises one `(hidden)` error and its constraints are
+  not checked; entries inside groups are validated against their parent
+  selection; sibling selections of an entry whose children are all collective
+  must carry the same number of each collective child; a selection counts
+  toward a link only when it was made from that link, not when its path merely
+  passes through it (descendants of a linked selection were counted as more of
+  it); cost-valued constraints get their own codes (`WHAM0111`/`WHAM0112`);
+  and messages use BattleScribe's wording ("has 1 too many selections of",
+  "is over the pts limit by"). The spec adapter also reports a force
+  category's custom name. Turns 39 battlescribe-spec roster specs green.
+  ([#362])
+
 ## [0.15.0] - 2026-12-16
 
 ### Added
@@ -168,6 +193,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357
 [#358]: https://github.com/WarHub/wham/pull/358
+[#362]: https://github.com/WarHub/wham/pull/362
 [@The4D6]: https://github.com/The4D6
 
 ## [0.14.0] - 2026-02-28
