@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **battlescribe-spec moves to main (8ab479a)**, from 38527f2, and the spec
+- **battlescribe-spec moves to main (7cbfae6)**, from 38527f2, and the spec
   adapter follows its TestKit: a step's `selections` output and the engine's
   `MutationResult.Selections` map an entry id to every selection node created
   for it, in roster order, instead of one id (**breaking** for
