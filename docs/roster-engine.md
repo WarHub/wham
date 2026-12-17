@@ -43,7 +43,9 @@ Core engine with zero TestKit dependency. Key classes:
 
 - **WhamRosterEngine**: Functional API — takes `RosterNode` + `Compilation`,
   returns modified `RosterNode`. Operations: CreateRoster, AddForce,
-  RemoveForce, SelectEntry, SelectChildEntry, DeselectSelection, etc.
+  RemoveForce, SelectEntry, SelectChildEntry, DeselectSelection, etc., and
+  roster persistence: LoadRoster, ExportRosterXml, ReloadRoster (see
+  [Roster Persistence](#roster-persistence-load-export-reload)).
 - **ModifierEvaluator** (internal to Concrete.Extensions): Evaluates
   `IEffectSymbol` effects with `EvalContext(ISelectionSymbol?, IForceSymbol?, EntrySymbol)`.
   All methods accept and consume ISymbol types exclusively.
@@ -214,6 +216,43 @@ The binder resolves this into `SourceEntryPath = [link, resolvedTarget]`:
 
 `WhamRosterEngine.BuildEntryIdPath()` generates this format automatically.
 
+## Roster Persistence (load, export, reload)
+
+`WhamRosterEngine` reads and writes BattleScribe `.ros` XML through the
+`Source.BattleScribe` serializer; nothing new is serialized by hand.
+
+- **ExportRosterXml(state)** writes the roster node as wham writes any data file.
+  Every node carries its id.
+- **LoadRoster(catalogCompilation, xml)** parses (`RosterLoader.Parse`), re-links
+  (`RosterLoader.Link`) and returns a new `RosterState` over the given catalogue
+  compilation. The overload taking a `RosterNode` re-links only.
+- **ReloadRoster(state)** is export followed by load, against the state's own
+  catalogue compilation.
+
+Load keeps what the roster *chose* — forces, selections, order, nesting,
+numbers, names, customisations and every id — so ids captured before a reload
+still address the same nodes. It re-derives what the engine derives from game
+data, the same way the engine does when it adds them: selection costs (entry
+costs × number) and categories, force categories (a category of the same entry
+keeps the loaded node's id and notes), the roster's cost totals and a cost limit
+per cost type. Forces resolve through `catalogueId` and their force entry, root
+selections among the force catalogue's available entries, child selections among
+the parent entry's children (`EntryResolver`), and entry ids are normalised to
+the `linkId::targetId` path.
+
+Every refusal is a `RosterLoadException`, and nothing is half-loaded: the caller
+keeps its state. Refused: an empty or not well-formed document (`ParseError at
+[row,col]:[r,c]`, an empty one as `Premature end of file`), a root element that
+is not `roster`, a roster with no `<forces>` element, a `gameSystemId` other than
+the loaded game system, a force naming a catalogue or force entry that is not
+loaded, and a selection naming an entry its force or parent does not offer.
+
+Two rules follow BattleScribe's reader, which the conformance suite records:
+elements are matched by name, not namespace (a roster in a foreign schema
+namespace loads), and `<forces>` is required even when empty. The writer omits an
+empty `<forces>` list, so a roster with no forces cannot be reloaded
+(`roundtrip-reload-forceless-roster`), exactly as in BattleScribe.
+
 ## Expected Failures
 
 2 specs tagged `undefined-behavior` that all engines fail:
@@ -242,7 +281,9 @@ src/WarHub.ArmouryModel.Concrete.Extensions/Utilities/
 
 src/WarHub.ArmouryModel.RosterEngine/
 ├── WhamRosterEngine.cs      (~790 lines)
-└── EntryResolver.cs          (~530 lines)
+├── EntryResolver.cs          (~530 lines)
+├── RosterLoader.cs           (.ros parse + re-link against a catalogue compilation)
+└── RosterLoadException.cs    (load refusal)
 
 src/WarHub.ArmouryModel.RosterEngine.Spec/
 ├── SpecRosterEngineAdapter.cs (IRosterEngine impl, uses GetConstraintDiagnostics())

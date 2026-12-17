@@ -199,6 +199,21 @@ public sealed class SpecRosterEngineAdapter : IRosterEngine
         return state.ValidationErrors;
     }
 
+    // Persistence. Public members with the TestKit's IRosterEngine signatures, so they implement
+    // ExportRosterXml/LoadRoster/ReloadRoster on TestKit revisions that declare them. A refused load
+    // surfaces as the engine's RosterLoadException and leaves _state as it was.
+
+    public string ExportRosterXml() => EnsureEngine().ExportRosterXml(EnsureState());
+
+    public void LoadRoster(string xml)
+    {
+        var compilation = _catalogCompilation
+            ?? throw new InvalidOperationException("Engine not set up. Call Setup first.");
+        _state = EnsureEngine().LoadRoster(compilation, xml);
+    }
+
+    public void ReloadRoster() => _state = EnsureEngine().ReloadRoster(EnsureState());
+
     public void Dispose()
     {
         _coreEngine = null;
