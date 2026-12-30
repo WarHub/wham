@@ -71,7 +71,7 @@ jobs:
     steps:
       - name: Link run to comment
         if: inputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v5.0.0
+        uses: peter-evans/create-or-update-comment@v5.0.1
         with:
           comment-id: ${{ inputs.comment-id }}
           body: "[Publish run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
@@ -134,7 +134,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - name: Update comment with tag
         if: inputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v5.0.0
+        uses: peter-evans/create-or-update-comment@v5.0.1
         with:
           comment-id: ${{ inputs.comment-id }}
           body: "Pushed tag `${{ steps.tagpush.outputs.tag }}`"
@@ -180,7 +180,7 @@ jobs:
 
       - name: React to comment
         if: inputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v5.0.0
+        uses: peter-evans/create-or-update-comment@v5.0.1
         with:
           comment-id: ${{ inputs.comment-id }}
           reactions: hooray

@@ -30,7 +30,7 @@ jobs:
     steps:
       - name: Add run link to command comment
         if: github.event_name == 'repository_dispatch'
-        uses: peter-evans/create-or-update-comment@v5.0.0
+        uses: peter-evans/create-or-update-comment@v5.0.1
         with:
           comment-id: ${{ github.event.client_payload.github.payload.comment.id }}
           body: '[Deployment run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})'
@@ -56,7 +56,7 @@ jobs:
           "tag=$v" >> $env:GITHUB_OUTPUT
       - name: Add tag info and reaction to command comment
         if: github.event_name == 'repository_dispatch'
-        uses: peter-evans/create-or-update-comment@v5.0.0
+        uses: peter-evans/create-or-update-comment@v5.0.1
         with:
           comment-id: ${{ github.event.client_payload.github.payload.comment.id }}
           body: 'Pushed tag `${{ steps.tagpush.outputs.tag }}`'
