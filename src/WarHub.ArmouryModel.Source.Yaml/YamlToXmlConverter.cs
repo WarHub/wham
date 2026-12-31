@@ -86,12 +86,24 @@ public static class YamlToXmlConverter
             ?? throw new YamlBattleScribeFormatException("missing xmlns scalar on root");
         XNamespace ns = xmlns;
         var element = CreateElement(ns, rootKey, rootKey);
-        FillElement(element, body, ns, skipKey: "xmlns");
+        // By reference: YAML nodes compare by content, so two equal entries would count as one.
+        var ancestors = new HashSet<YamlMappingNode>(ReferenceEqualityComparer.Instance);
+        FillElement(element, body, ns, ancestors, skipKey: "xmlns");
         return new XDocument(element);
     }
 
-    private static void FillElement(XElement element, YamlMappingNode map, XNamespace ns, string? skipKey = null)
+    // ancestors holds the mappings being converted, from the root down to this one. An alias can
+    // make a mapping contain itself (`&a { selectionEntries: [*a] }`), which has no XML form and
+    // would recurse until the stack overflows, ending the process.
+    private static void FillElement(
+        XElement element,
+        YamlMappingNode map,
+        XNamespace ns,
+        HashSet<YamlMappingNode> ancestors,
+        string? skipKey = null)
     {
+        if (!ancestors.Add(map))
+            throw new YamlBattleScribeFormatException($"'{element.Name.LocalName}' contains itself through a YAML alias");
         foreach (var (keyNode, value) in map.Children)
         {
             var key = AsScalarKey(keyNode);
@@ -123,7 +135,7 @@ public static class YamlToXmlConverter
                     {
                         var itemMap = AsMapping(item, key);
                         var itemElement = CreateElement(ns, itemName, key);
-                        FillElement(itemElement, itemMap, ns);
+                        FillElement(itemElement, itemMap, ns, ancestors);
                         container.Add(itemElement);
                     }
                     element.Add(container);
@@ -132,6 +144,7 @@ public static class YamlToXmlConverter
                     throw new YamlBattleScribeFormatException($"unexpected node type for key '{key}'");
             }
         }
+        ancestors.Remove(map);
     }
 
     private static (string Key, YamlNode Value) GetSingleEntry(YamlMappingNode root)

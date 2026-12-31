@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using WarHub.ArmouryModel.Source;
 using Xunit;
 
@@ -194,5 +195,64 @@ public class YamlBattleScribeReaderTests
         var ex = Assert.Throws<YamlBattleScribeFormatException>(
             () => YamlBattleScribeReader.ReadSourceNode(new StringReader(bad)));
         Assert.Contains("notARealCollection", ex.Message, StringComparison.Ordinal);
+    }
+
+    // A stack overflow cannot be caught: if one of these regresses, the test run itself crashes.
+    [Fact]
+    public void ReadSourceNode_throws_format_exception_for_sequence_containing_itself_as_key()
+    {
+        const string yaml = """
+            ? &a [*a]
+            : x
+            """;
+
+        Assert.Throws<YamlBattleScribeFormatException>(
+            () => YamlBattleScribeReader.ReadSourceNode(new StringReader(yaml)));
+    }
+
+    [Fact]
+    public void ReadSourceNode_throws_format_exception_for_entry_containing_itself()
+    {
+        const string yaml = """
+            gameSystem:
+              xmlns: http://www.battlescribe.net/schema/gameSystemSchema
+              id: g1
+              name: Cyclic
+              selectionEntries:
+                - &entry
+                  id: e1
+                  name: Entry
+                  selectionEntries: [*entry]
+            """;
+
+        var ex = Assert.Throws<YamlBattleScribeFormatException>(
+            () => YamlBattleScribeReader.ReadSourceNode(new StringReader(yaml)));
+        Assert.Contains("selectionEntry", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReadSourceNode_reads_an_entry_aliased_more_than_once()
+    {
+        const string yaml = """
+            gameSystem:
+              xmlns: http://www.battlescribe.net/schema/gameSystemSchema
+              id: g1
+              name: Shared
+              battleScribeVersion: "2.03"
+              selectionEntries:
+                - id: e1
+                  name: Parent
+                  selectionEntries:
+                    - &shared
+                      id: e2
+                      name: Child
+                    - *shared
+                - *shared
+            """;
+
+        var gst = Assert.IsType<GamesystemNode>(
+            YamlBattleScribeReader.ReadSourceNode(new StringReader(yaml)));
+        Assert.Equal(["Parent", "Child"], gst.SelectionEntries.Select(x => x.Name));
+        Assert.Equal(["Child", "Child"], gst.SelectionEntries[0].SelectionEntries.Select(x => x.Name));
     }
 }

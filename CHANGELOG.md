@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   affected `YamlStream.Load`. battlescribe-spec moves with it, because its
   TestKit pinned an affected version as well, and Dependabot is no longer told to
   ignore YamlDotNet 18.x. ([#367])
+- The YAML reader refuses an entry that contains itself through an alias, with a
+  `YamlBattleScribeFormatException`. It followed the alias until the stack
+  overflowed, which ended the process. ([#369])
 
 ### Added
 
@@ -263,6 +266,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#362]: https://github.com/WarHub/wham/pull/362
 [#364]: https://github.com/WarHub/wham/pull/364
 [#367]: https://github.com/WarHub/wham/pull/367
+[#369]: https://github.com/WarHub/wham/pull/369
 [GHSA-r5w3-c3gf-w53h]: https://github.com/advisories/GHSA-r5w3-c3gf-w53h
 [WarHub/battlescribe-spec#603]: https://github.com/WarHub/battlescribe-spec/pull/603
 [@The4D6]: https://github.com/The4D6
