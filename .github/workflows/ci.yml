@@ -39,7 +39,10 @@ jobs:
       - run: dotnet restore -v m
       - run: dotnet build --no-restore
       - run: dotnet test --no-build
-      - run: dotnet pack
+      # Warnings are errors in Release only, and "dotnet pack" skips every project that is
+      # not a package, so without this build nothing holds those projects to it.
+      - run: dotnet build --no-restore -c Release
+      - run: dotnet pack --no-build
       - name: Publish NuGet artifacts
         uses: actions/upload-artifact@v7.0.2
         with:

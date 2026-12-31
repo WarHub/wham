@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CI builds the whole solution in Release, so warnings in the tests and internal projects
+  fail it too. ([#332])
+
+### Fixed
+
+- CI no longer fails now and then in `dotnet pack` with `Invalid format '.15.0'`. The build
+  wrote its version variables to `$GITHUB_ENV` once per project, in parallel, and nothing
+  read them; it no longer writes them. ([#329])
+- The benchmarks project restores and builds, and is part of the solution. ([#328])
+
 ## [0.16.0] - 2026-12-31
 
 ### Security
@@ -258,6 +270,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#325]: https://github.com/WarHub/wham/pull/325
 [#326]: https://github.com/WarHub/wham/pull/326
 [#327]: https://github.com/WarHub/wham/pull/327
+[#328]: https://github.com/WarHub/wham/issues/328
+[#329]: https://github.com/WarHub/wham/issues/329
+[#332]: https://github.com/WarHub/wham/issues/332
 [#352]: https://github.com/WarHub/wham/pull/352
 [#354]: https://github.com/WarHub/wham/pull/354
 [#357]: https://github.com/WarHub/wham/pull/357

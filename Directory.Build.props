@@ -22,13 +22,19 @@
       Libraries, the wham tool and the tests build for both supported .NET releases:
       .NET 10 (LTS) and .NET 11 (STS), both supported until 2028-11-14. Packages carry
       an asset for each, so consumers still on .NET 10 keep getting new versions, and
-      the tests run on both runtimes. Single-target projects use MainTargetFramework.
+      the tests run on both runtimes.
     -->
     <WhamTargetFrameworks>net10.0;net11.0</WhamTargetFrameworks>
-    <MainTargetFramework>net11.0</MainTargetFramework>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <ContinuousIntegrationBuild Condition=" '$(ContinuousIntegrationBuild)' == '' and '$(CI)' == 'true' ">true</ContinuousIntegrationBuild>
     <UseArtifactsOutput>true</UseArtifactsOutput>
+    <!--
+      Nerdbank.GitVersioning otherwise appends the version variables to $GITHUB_ENV once per
+      project and target framework. Projects build in parallel, so two appends can tear a line,
+      and the runner then fails the step ("Invalid format '.15.0'") although the build passed.
+      Nothing reads these variables: the workflows ask "nbgv get-version" instead.
+    -->
+    <NBGV_SetCloudBuildVersionVars>false</NBGV_SetCloudBuildVersionVars>
   </PropertyGroup>
 
   <PropertyGroup>

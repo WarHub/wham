@@ -86,6 +86,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WarHub.ArmouryModel.Concret
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WarHub.ArmouryModel.Concrete.Extensions.Generators.Tests", "tests\WarHub.ArmouryModel.Concrete.Extensions.Generators.Tests\WarHub.ArmouryModel.Concrete.Extensions.Generators.Tests.csproj", "{C20380DF-E02A-4CDA-B14C-2D7D972F15BD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WarHub.ArmouryModel.Benchmarks", "tests\WarHub.ArmouryModel.Benchmarks\WarHub.ArmouryModel.Benchmarks.csproj", "{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -456,6 +458,18 @@ Global
 		{4B6CAFE0-4B4E-459C-AE26-9BD615E406C4}.Release|x64.Build.0 = Release|Any CPU
 		{4B6CAFE0-4B4E-459C-AE26-9BD615E406C4}.Release|x86.ActiveCfg = Release|Any CPU
 		{4B6CAFE0-4B4E-459C-AE26-9BD615E406C4}.Release|x86.Build.0 = Release|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Debug|x64.Build.0 = Debug|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Debug|x86.Build.0 = Debug|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Release|x64.ActiveCfg = Release|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Release|x64.Build.0 = Release|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Release|x86.ActiveCfg = Release|Any CPU
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -491,6 +505,7 @@ Global
 		{C20380DF-E02A-4CDA-B14C-2D7D972F15BD} = {8C4E7D04-65AF-421E-9432-7741ADAF4714}
 		{0F46AD60-4CC8-4A21-92ED-DC5E7A493058} = {6055CEFB-2A8B-45E3-B6D7-B9DB2A4FE612}
 		{4B6CAFE0-4B4E-459C-AE26-9BD615E406C4} = {8C4E7D04-65AF-421E-9432-7741ADAF4714}
+		{82E98FB2-F009-48AF-A7B7-4DD935A24DD7} = {8C4E7D04-65AF-421E-9432-7741ADAF4714}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {DAF2775E-5311-44A8-B7CB-F4A55225705A}
