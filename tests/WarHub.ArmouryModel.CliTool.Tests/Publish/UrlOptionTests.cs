@@ -60,7 +60,7 @@ namespace WarHub.ArmouryModel.CliTool.Tests.Publish
 
             error.ToString().Should().BeEmpty();
             exitCode.Should().Be(0);
-            var index = File.ReadAllText(Path.Combine(tmp.FullName, "index.xml"));
+            var index = await File.ReadAllTextAsync(Path.Combine(tmp.FullName, "index.xml"));
             index.Should().Contain($"indexUrl=\"{IndexUrl}\"").And.Contain(MirrorUrl);
         }
     }

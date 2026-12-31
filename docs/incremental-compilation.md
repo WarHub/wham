@@ -172,6 +172,13 @@ To run a specific scenario:
 dotnet run -c Release -- --filter "*Synth*Edit*"
 ```
 
+The project targets .NET 10, because BenchmarkDotNet 0.15 does not run on .NET 11.
+
+On Windows without long paths enabled, keep the checkout's path short (up to about 30
+characters). BenchmarkDotNet builds a generated project several folders below
+`artifacts/bin`, and past 260 characters that build fails with `MSB3030: Could not copy the
+file … because it was not found`, reported as `NA` for every benchmark.
+
 ## Related
 
 - [ADR-0001](adrs/0001-roslyn-inspired-compilation-model.md) — Compilation

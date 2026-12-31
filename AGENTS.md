@@ -26,6 +26,7 @@ dotnet restore && dotnet build                         # build all
 dotnet test                                            # all tests
 dotnet test tests/WarHub.ArmouryModel.RosterEngine.Tests/  # conformance only
 dotnet test tests/WarHub.ArmouryModel.Concrete.Extensions.Generators.Tests/  # generator/analyzer tests
+dotnet build -c Release                                # warnings are errors here; CI runs it too
 dotnet pack                                            # NuGet packages (Release mode)
 ```
 
@@ -129,7 +130,9 @@ Path: `src/WarHub.ArmouryModel.EditorServices/`
   generators stay on `netstandard2.0`. Building needs the .NET 11 SDK, and
   running the net10.0 tests needs the .NET 10 runtime as well
 - **4-space indent** for `.cs`, 2-space for `.xml`/`.json`/`.csproj`
-- **TreatWarningsAsErrors** in Release builds (affects `dotnet pack`)
+- **TreatWarningsAsErrors** in Release builds. CI builds the whole solution in Release,
+  tests and internal projects included, so a warning anywhere fails it (the one exemption is
+  CS0109 in Concrete.Extensions, set in its project file)
 - **AnalysisMode=All** for established library projects
 - **AnalysisMode=Default** for ported projects (Extensions, Concrete.Extensions, EditorServices)
 - **Central Package Management**: all package versions in `Directory.Packages.props`
@@ -215,8 +218,13 @@ Extensions, Concrete.Extensions, Concrete.Extensions.Generators, EditorServices,
   `.github/dependabot.yml` ignores those versions
 - **Ported projects**: Extensions, Concrete.Extensions, EditorServices were ported from
   phalanx with relaxed analysis (`AnalysisMode=Default`, `GenerateDocumentationFile=false`)
-- **`dotnet pack` uses Release**: this enables TreatWarningsAsErrors — ported projects are
-  marked IsPackable=false to avoid failures
+- **`dotnet pack` uses Release**, but skips projects marked `IsPackable=false` (the tests and
+  the internal projects). A clean pack says nothing about them; `dotnet build -c Release` does
+- **Version variables stay off**: `NBGV_SetCloudBuildVersionVars` is `false` in
+  `Directory.Build.props`, because parallel builds tore lines in `$GITHUB_ENV` (#329). In a
+  workflow read the version with `dotnet nbgv get-version`
+- **Benchmarks run on .NET 10**: BenchmarkDotNet 0.15 does not run on .NET 11, so
+  `tests/WarHub.ArmouryModel.Benchmarks` targets `net10.0` alone
 - **Code generation**: `WarHub.ArmouryModel.Source` uses a C# Source Generator —
   changes to `*Core` types require regeneration
 - **Concrete.Extensions generators**: `Concrete.Extensions.Generators` provides:
