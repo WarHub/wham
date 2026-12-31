@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `WarHub.ArmouryModel.Source.Yaml` depends on YamlDotNet 18.1.2, up from
+  17.1.0. Earlier versions overflow the stack, and so end the process, on a small
+  YAML document whose mapping key is a sequence that contains itself
+  ([GHSA-r5w3-c3gf-w53h]); the package's reader loads documents through the
+  affected `YamlStream.Load`. battlescribe-spec moves with it, because its
+  TestKit pinned an affected version as well, and Dependabot is no longer told to
+  ignore YamlDotNet 18.x. ([#367])
+
 ### Added
 
 - **Roster load, export and reload.** `WhamRosterEngine` reads and writes
@@ -252,6 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#361]: https://github.com/WarHub/wham/pull/361
 [#362]: https://github.com/WarHub/wham/pull/362
 [#364]: https://github.com/WarHub/wham/pull/364
+[#367]: https://github.com/WarHub/wham/pull/367
+[GHSA-r5w3-c3gf-w53h]: https://github.com/advisories/GHSA-r5w3-c3gf-w53h
 [WarHub/battlescribe-spec#603]: https://github.com/WarHub/battlescribe-spec/pull/603
 [@The4D6]: https://github.com/The4D6
 

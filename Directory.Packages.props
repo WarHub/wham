@@ -10,14 +10,12 @@
     <PackageVersion Include="NaturalSort.Extension" Version="4.4.1" />
     <PackageVersion Include="System.CommandLine" Version="3.0.1" />
     <!--
-      YamlDotNet is held at 17.x. 18.1.0 breaks BattleScribeSpec.TestKit in the
-      lib/battlescribe-spec submodule: its SpecLoader static initializer throws, so
-      every conformance spec fails to load (362 passing specs drop to 0). Central
-      package management applies this version to the submodule's projects too, and
-      the TestKit is built against the 17.x API. Bump only once battlescribe-spec
-      itself moves to 18.x.
+      Keep YamlDotNet on the same major version as lib/battlescribe-spec, whose own
+      Directory.Packages.props pins the version its TestKit is built against: the
+      RosterEngine projects run that TestKit on whichever version is higher, and
+      18.x broke the spec loader of a TestKit built against 17.x (#327).
     -->
-    <PackageVersion Include="YamlDotNet" Version="17.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup Label="Tests">
     <!--
